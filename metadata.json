@@ -1,0 +1,6 @@
+{
+  "name": "Atlas de Incendios · Cofre de Perote",
+  "description": "Plataforma geoespacial para el análisis de incidencia histórica de incendios forestales (CONAFOR), zonas de riesgo y estadísticas anuales en el Parque Nacional Cofre de Perote y su buffer de 3 km.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
