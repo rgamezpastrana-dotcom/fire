@@ -1,0 +1,34 @@
+{
+  "entities": {
+    "SiteVisitCounter": {
+      "title": "SiteVisitCounter",
+      "description": "Global persistent visit counter for the Parque Nacional Cofre de Perote Wildfire Atlas.",
+      "type": "object",
+      "properties": {
+        "totalVisits": {
+          "type": "integer",
+          "description": "Total cumulative number of unique browsing sessions recorded for the application."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the counter document was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent recorded visit."
+        }
+      },
+      "required": ["totalVisits", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/siteStats/{statId}": {
+      "schema": {
+        "$ref": "#/entities/SiteVisitCounter"
+      },
+      "description": "Singleton counter document at /siteStats/visits storing global visitor count without PII."
+    }
+  }
+}

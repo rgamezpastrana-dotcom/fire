@@ -333,7 +333,15 @@ export const AnnualStatsView: React.FC<AnnualStatsViewProps> = ({
               {/* Monthly Seasonality */}
               <section className="bg-white border border-slate-200 rounded-xl p-5">
                 <h2 className="text-base font-bold text-slate-950">
-                  Estacionalidad Mensual (Ene–Dic)
+                  Estacionalidad Mensual (
+                  {filters.season === 'estiaje'
+                    ? 'Feb–May · Estiaje crítico'
+                    : filters.season === 'secas'
+                      ? 'Nov–Ene · Secas'
+                      : filters.season === 'lluvias'
+                        ? 'Jun–Oct · Lluvias'
+                        : 'Ene–Dic'}
+                  )
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5 mb-4">
                   Distribución acumulada de incendios por mes. Las barras en rojo marcan la ventana crítica de estiaje (febrero–mayo).

@@ -43,9 +43,12 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         return;
       }
 
-      const years = parsed.records.map((r) => r.anio);
-      const minY = Math.min(...years);
-      const maxY = Math.max(...years);
+      let minY = parsed.records[0].anio;
+      let maxY = parsed.records[0].anio;
+      for (const rec of parsed.records) {
+        if (rec.anio < minY) minY = rec.anio;
+        if (rec.anio > maxY) maxY = rec.anio;
+      }
 
       onLoadDataset(parsed.records, {
         name: file.name,
@@ -68,7 +71,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
   const handleDownloadTemplate = () => {
     const sample = exportIncidentsToCsv(CONAFOR_DEFAULT_DATASET.slice(0, 15));
-    const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + sample], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;

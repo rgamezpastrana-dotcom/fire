@@ -52,7 +52,11 @@ export const CriticalZonesView: React.FC<CriticalZonesViewProps> = ({
   isExportingPdf,
   isExportingPng,
 }) => {
-  const sectors = useMemo(() => computeCriticalSectors(incidents), [incidents]);
+  const sectors = useMemo(() => {
+    const all = computeCriticalSectors(incidents);
+    const active = all.filter((s) => s.fireCount > 0);
+    return active.length > 0 ? active : all;
+  }, [incidents]);
   const distanceGradient = useMemo(
     () => computeDistanceGradient(incidents, filters.zone),
     [incidents, filters.zone]
@@ -122,6 +126,24 @@ export const CriticalZonesView: React.FC<CriticalZonesViewProps> = ({
           matchedHectares={kpis.totalHectares}
         />
 
+        {incidents.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
+            <h2 className="text-base font-semibold text-slate-900">
+              No hay zonas críticas para la combinación de filtros actual
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              Ajusta la delimitación espacial, el rango de años, municipio, causa o superficie mínima para visualizar el análisis de riesgo.
+            </p>
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="mt-4 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+            >
+              Restablecer filtros
+            </button>
+          </div>
+        ) : (
+          <>
         {/* Distance-from-Boundary Gradient (Edge Effect Analysis) */}
         <section className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="mb-4">
@@ -351,6 +373,8 @@ export const CriticalZonesView: React.FC<CriticalZonesViewProps> = ({
             </table>
           </div>
         </section>
+          </>
+        )}
       </div>
     </div>
   );

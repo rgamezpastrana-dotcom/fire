@@ -17,7 +17,12 @@ import type {
   RiskHexCell,
   WildfireRecord,
 } from '../types/wildfire';
-import { buildFilterFilenameSlug, type KpiSummary } from './analytics';
+import {
+  buildFilterFilenameSlug,
+  computeKpis,
+  filterWildfires,
+  type KpiSummary,
+} from './analytics';
 
 export interface MapExportPayload {
   incidents: WildfireRecord[];
@@ -256,7 +261,9 @@ async function renderCartographicCanvas(
   }
 
   const s = width / 3508; // 1.0 at A4 300 DPI
-  const { incidents, riskCells, layers, filters, kpis, sourceInfo, baseMapType } = payload;
+  const { incidents: rawIncidents, riskCells, layers, filters, sourceInfo, baseMapType } = payload;
+  const incidents = filterWildfires(rawIncidents, filters);
+  const kpis = computeKpis(incidents);
   const baseMeta = EXPORT_BASEMAP_METADATA[baseMapType] ?? EXPORT_BASEMAP_METADATA.terrain;
 
   // Sheet background

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { Upload } from 'lucide-react';
+import { Eye, Upload } from 'lucide-react';
 import { AnnualStatsView } from './components/AnnualStatsView';
 import { CriticalZonesView } from './components/CriticalZonesView';
 import { CsvImportModal } from './components/CsvImportModal';
@@ -25,6 +25,7 @@ import type {
 import { computeKpis, filterWildfires } from './utils/analytics';
 import { downloadMapPng300Dpi } from './utils/exportMapPng';
 import { downloadFilteredStatsPdf } from './utils/exportStatsPdf';
+import { recordAndFetchVisitCount } from './utils/visitCounter';
 
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
 
@@ -76,12 +77,28 @@ export default function App() {
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [visitCount, setVisitCount] = useState<number | null>(null);
 
   // Listen to global Tier 1 Google Maps quota/auth failure events
   useEffect(() => {
     const handleQuota = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuota);
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
+  // Record session visit and fetch live cumulative count from Firestore
+  useEffect(() => {
+    let active = true;
+    recordAndFetchVisitCount()
+      .then((count) => {
+        if (active) setVisitCount(count);
+      })
+      .catch(() => {
+        // Structured Firestore error is already logged inside handleFirestoreError
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const availableCauses = useMemo(
@@ -414,6 +431,23 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Subtle Application Footer with Persistent Visit Counter */}
+      <footer className="h-7 shrink-0 bg-white border-t border-slate-200 px-5 flex items-center justify-between gap-4 text-[11px] text-slate-500 z-20">
+        <span className="truncate">
+          Parque Nacional Cofre de Perote y Buffer 3 km · R Gamez-Pastrana · Universidad Veracruzana
+        </span>
+        <div
+          className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+          title="Contador acumulado de visitas al Atlas"
+        >
+          <Eye className="w-3.5 h-3.5 text-slate-400" />
+          <span>Visitas:</span>
+          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+            {visitCount !== null ? visitCount.toLocaleString('es-MX') : '—'}
+          </span>
+        </div>
+      </footer>
 
       {/* CSV Upload / Dataset Reset Modal */}
       <CsvImportModal

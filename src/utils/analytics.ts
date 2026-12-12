@@ -46,11 +46,13 @@ export function filterWildfires(
   records: WildfireRecord[],
   filters: FilterState
 ): WildfireRecord[] {
+  const safeMinYear = Math.min(filters.yearMin, filters.yearMax);
+  const safeMaxYear = Math.max(filters.yearMin, filters.yearMax);
   return records.filter((r) => {
     if (filters.selectedYear !== null) {
       if (r.anio !== filters.selectedYear) return false;
     } else {
-      if (r.anio < filters.yearMin || r.anio > filters.yearMax) return false;
+      if (r.anio < safeMinYear || r.anio > safeMaxYear) return false;
     }
 
     if (filters.zone !== 'all' && r.zona !== filters.zone) return false;
@@ -123,12 +125,17 @@ export function computeKpis(records: WildfireRecord[]): KpiSummary {
     }
   }
 
+  const bufferSharePct = totalIncidents
+    ? Math.round((bufferIncidents / totalIncidents) * 100)
+    : 0;
+  const parkSharePct = totalIncidents ? 100 - bufferSharePct : 0;
+
   return {
     totalIncidents,
     parkIncidents,
     bufferIncidents,
-    parkSharePct: totalIncidents ? Math.round((parkIncidents / totalIncidents) * 100) : 0,
-    bufferSharePct: totalIncidents ? Math.round((bufferIncidents / totalIncidents) * 100) : 0,
+    parkSharePct,
+    bufferSharePct,
     totalHectares: Number(totalHectares.toFixed(1)),
     parkHectares: Number(parkHectares.toFixed(1)),
     bufferHectares: Number(bufferHectares.toFixed(1)),

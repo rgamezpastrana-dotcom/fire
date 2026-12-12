@@ -463,10 +463,12 @@ function generateCalibratedDataset(): WildfireRecord[] {
       // Sample point inside Park or 3 km Buffer (rejection sampling)
       let lat = corridor.centerLat;
       let lng = corridor.centerLng;
-      let zone: 'parque' | 'buffer_3km' = 'buffer_3km';
-      let distKm = 0.8;
+      const centerLoc = classifyPointLocation(corridor.centerLat, corridor.centerLng);
+      let zone: 'parque' | 'buffer_3km' =
+        centerLoc.zone === 'fuera' ? 'buffer_3km' : centerLoc.zone;
+      let distKm = centerLoc.distanciaPoligonalKm;
 
-      for (let attempt = 0; attempt < 25; attempt++) {
+      for (let attempt = 0; attempt < 40; attempt++) {
         // Approximate Gaussian offset using sum of 3 uniforms
         const gLat = (rand() + rand() + rand() - 1.5) * 1.15;
         const gLng = (rand() + rand() + rand() - 1.5) * 1.15;
@@ -598,7 +600,8 @@ export function parseConaforCsv(csvText: string): {
   excludedCount: number;
   error?: string;
 } {
-  const lines = csvText
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  const lines = cleanText
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .split('\n')
@@ -609,6 +612,19 @@ export function parseConaforCsv(csvText: string): {
     return { records: [], excludedCount: 0, error: 'El archivo CSV no contiene filas de datos.' };
   }
 
+  // Auto-detect CSV delimiter (comma, semicolon for Spanish Excel, or tab)
+  const headerLine = lines[0];
+  const commaCount = (headerLine.match(/,/g) || []).length;
+  const semiCount = (headerLine.match(/;/g) || []).length;
+  const tabCount = (headerLine.match(/\t/g) || []).length;
+  const delimiter =
+    semiCount > commaCount && semiCount >= tabCount
+      ? ';'
+      : tabCount > commaCount
+        ? '\t'
+        : ',';
+
+  // RFC 4180 compliant row splitter supporting quoted fields and escaped "" quotes
   const splitRow = (row: string): string[] => {
     const result: string[] = [];
     let current = '';
@@ -616,8 +632,13 @@ export function parseConaforCsv(csvText: string): {
     for (let i = 0; i < row.length; i++) {
       const ch = row[i];
       if (ch === '"') {
-        inQuotes = !inQuotes;
-      } else if (ch === ',' && !inQuotes) {
+        if (inQuotes && row[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
         result.push(current.trim());
         current = '';
       } else {
@@ -633,29 +654,55 @@ export function parseConaforCsv(csvText: string): {
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9_]/g, '');
+      .replace(/[^a-z0-9]/g, '');
 
-  const headers = splitRow(lines[0]).map(normalize);
+  const headers = splitRow(headerLine).map(normalize);
 
-  const findCol = (candidates: string[]) =>
-    headers.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+  /**
+   * Priority-ordered column lookup:
+   * Pass 1: exact normalized header match in candidate priority order.
+   * Pass 2: unambiguous substring match ONLY for tokens >= 4 chars (never 'ha', 'id', 'x', 'y').
+   */
+  const findCol = (candidates: string[]): number => {
+    for (const c of candidates) {
+      const exactIdx = headers.findIndex((h) => h === c);
+      if (exactIdx !== -1) return exactIdx;
+    }
+    for (const c of candidates) {
+      if (c.length < 4) continue;
+      const partialIdx = headers.findIndex((h) => h.includes(c));
+      if (partialIdx !== -1) return partialIdx;
+    }
+    return -1;
+  };
 
-  const idxLat = findCol(['latitud', 'lat', 'y']);
-  const idxLng = findCol(['longitud', 'lng', 'lon', 'x']);
+  const idxLat = findCol(['latitud', 'latitudgrados', 'lat', 'y']);
+  const idxLng = findCol(['longitud', 'longitudgrados', 'lng', 'lon', 'x']);
   const idxYear = findCol(['anio', 'ano', 'year']);
-  const idxDate = findCol(['fechainicio', 'fecha_inicio', 'fecha', 'inicio']);
-  const idxEndDate = findCol(['fechatermino', 'fecha_termino', 'termino']);
-  const idxHa = findCol(['hectareastotal', 'total', 'hectareas', 'superficie', 'ha']);
-  const idxMun = findCol(['municipio', 'mun']);
+  const idxMonth = findCol(['mes', 'month']);
+  const idxDate = findCol(['fechainicio', 'fecha', 'inicio']);
+  const idxEndDate = findCol(['fechatermino', 'fechafin', 'termino']);
+  const idxDuration = findCol(['duracionhoras', 'duracion', 'horas']);
+  const idxHa = findCol([
+    'hectareastotal',
+    'totalhectareas',
+    'superficietotal',
+    'totalha',
+    'hectareas',
+    'superficie',
+    'total',
+    'ha',
+  ]);
+  const idxMun = findCol(['municipio', 'nommun', 'mun']);
   const idxParaje = findCol(['paraje', 'predio', 'localidad', 'sitio']);
-  const idxCausa = findCol(['causa', 'origen']);
-  const idxClave = findCol(['clave', 'folio', 'id']);
+  const idxCausa = findCol(['causa', 'causaprobable', 'origen']);
+  const idxClave = findCol(['clave', 'folio', 'claveincendio', 'id']);
   const idxTipo = findCol(['tipoincendio', 'tipo']);
-  const idxAdult = findCol(['arboladoadulto', 'adulto']);
-  const idxRenuevo = findCol(['renuevo']);
-  const idxArbustivo = findCol(['arbustivo', 'matorral']);
-  const idxHerbaceo = findCol(['herbaceo', 'pastizal']);
-  const idxElev = findCol(['elevacion', 'altitud', 'msnm']);
+  const idxAdult = findCol(['arboladoadultoha', 'arboladoadulto', 'adulto']);
+  const idxRenuevo = findCol(['renuevoha', 'renuevo']);
+  const idxArbustivo = findCol(['arbustivoha', 'arbustivo', 'matorral']);
+  const idxHerbaceo = findCol(['herbaceoha', 'herbaceo', 'pastizal']);
+  const idxElev = findCol(['elevacionmsnm', 'elevacion', 'altitud', 'msnm']);
   const idxBrig = findCol(['brigadistas', 'combatientes', 'personal']);
 
   if (idxLat === -1 || idxLng === -1) {
@@ -666,14 +713,31 @@ export function parseConaforCsv(csvText: string): {
     };
   }
 
+  const parseNum = (raw: string | undefined): number | null => {
+    if (!raw) return null;
+    const cleaned = raw.trim().replace(/\s+/g, '');
+    if (!cleaned) return null;
+    // Handle decimal comma when semicolon/tab delimited
+    const normalizedNum =
+      delimiter !== ',' && cleaned.includes(',') && !cleaned.includes('.')
+        ? cleaned.replace(',', '.')
+        : cleaned.replace(/,/g, '');
+    const parsed = Number.parseFloat(normalizedNum);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
   const records: WildfireRecord[] = [];
   let excludedCount = 0;
 
   for (let i = 1; i < lines.length; i++) {
     const cols = splitRow(lines[i]);
-    const lat = Number.parseFloat(cols[idxLat]);
-    const lng = Number.parseFloat(cols[idxLng]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const rawLat = parseNum(cols[idxLat]);
+    const rawLng = parseNum(cols[idxLng]);
+    if (rawLat === null || rawLng === null) continue;
+
+    // Normalize positive western longitude commonly found in raw CONAFOR Mexico tables
+    const lat = rawLat;
+    const lng = lat >= 14 && lat <= 33 && rawLng >= 86 && rawLng <= 118 ? -rawLng : rawLng;
 
     const classification = classifyPointLocation(lat, lng);
     if (classification.zone === 'fuera') {
@@ -681,37 +745,91 @@ export function parseConaforCsv(csvText: string): {
       continue;
     }
 
-    const rawDate = idxDate >= 0 ? cols[idxDate] : '';
-    let anio = idxYear >= 0 ? Number.parseInt(cols[idxYear], 10) : NaN;
-    let mes = 3;
-    let fechaInicio = rawDate;
+    const rawDate = idxDate >= 0 ? (cols[idxDate] || '').trim() : '';
+    const rawEndDate = idxEndDate >= 0 ? (cols[idxEndDate] || '').trim() : '';
+    const parsedYearCol = idxYear >= 0 ? Number.parseInt(cols[idxYear] || '', 10) : NaN;
+    const parsedMonthCol = idxMonth >= 0 ? Number.parseInt(cols[idxMonth] || '', 10) : NaN;
 
-    if (rawDate && /^\d{4}-\d{2}-\d{2}/.test(rawDate)) {
-      const parts = rawDate.split('-');
-      if (!Number.isFinite(anio)) anio = Number.parseInt(parts[0], 10);
-      mes = Math.min(12, Math.max(1, Number.parseInt(parts[1], 10) || 3));
-      fechaInicio = rawDate.slice(0, 10);
-    } else if (rawDate && /^\d{1,2}\/\d{1,2}\/\d{4}/.test(rawDate)) {
-      const [d, m, y] = rawDate.split('/');
-      if (!Number.isFinite(anio)) anio = Number.parseInt(y, 10);
-      mes = Math.min(12, Math.max(1, Number.parseInt(m, 10) || 3));
-      fechaInicio = `${y}-${pad2(mes)}-${pad2(Number.parseInt(d, 10) || 1)}`;
+    let anio = Number.isFinite(parsedYearCol) && parsedYearCol >= 1970 && parsedYearCol <= 2100 ? parsedYearCol : NaN;
+    let mes = Number.isFinite(parsedMonthCol) && parsedMonthCol >= 1 && parsedMonthCol <= 12 ? parsedMonthCol : NaN;
+    let fechaInicio = '';
+
+    const parseIsoOrLatamDate = (str: string): { y: number; m: number; d: number; iso: string } | null => {
+      const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (isoMatch) {
+        const y = Number.parseInt(isoMatch[1], 10);
+        const m = Math.min(12, Math.max(1, Number.parseInt(isoMatch[2], 10)));
+        const d = Math.min(31, Math.max(1, Number.parseInt(isoMatch[3], 10)));
+        return { y, m, d, iso: `${y}-${pad2(m)}-${pad2(d)}` };
+      }
+      const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+      if (dmyMatch) {
+        const d = Math.min(31, Math.max(1, Number.parseInt(dmyMatch[1], 10)));
+        const m = Math.min(12, Math.max(1, Number.parseInt(dmyMatch[2], 10)));
+        const y = Number.parseInt(dmyMatch[3], 10);
+        return { y, m, d, iso: `${y}-${pad2(m)}-${pad2(d)}` };
+      }
+      return null;
+    };
+
+    const parsedStart = parseIsoOrLatamDate(rawDate);
+    if (parsedStart) {
+      if (!Number.isFinite(anio)) anio = parsedStart.y;
+      if (!Number.isFinite(mes)) mes = parsedStart.m;
+      fechaInicio = parsedStart.iso;
     } else {
       if (!Number.isFinite(anio)) anio = 2024;
-      fechaInicio = `${anio}-03-15`;
+      if (!Number.isFinite(mes)) mes = 3;
+      fechaInicio = `${anio}-${pad2(mes)}-15`;
     }
 
-    const haTotal = Math.max(
-      0.1,
-      idxHa >= 0 ? Number.parseFloat(cols[idxHa]) || 5.0 : 5.0
+    const parsedEnd = parseIsoOrLatamDate(rawEndDate);
+    const fechaTermino =
+      parsedEnd && parsedEnd.iso >= fechaInicio ? parsedEnd.iso : fechaInicio;
+
+    const rawAdult = idxAdult >= 0 ? parseNum(cols[idxAdult]) : null;
+    const rawRenuevo = idxRenuevo >= 0 ? parseNum(cols[idxRenuevo]) : null;
+    const rawArbustivo = idxArbustivo >= 0 ? parseNum(cols[idxArbustivo]) : null;
+    const rawHerbaceo = idxHerbaceo >= 0 ? parseNum(cols[idxHerbaceo]) : null;
+    const hasExplicitStrata =
+      rawAdult !== null || rawRenuevo !== null || rawArbustivo !== null || rawHerbaceo !== null;
+
+    const strataExplicitSum =
+      Math.max(0, rawAdult ?? 0) +
+      Math.max(0, rawRenuevo ?? 0) +
+      Math.max(0, rawArbustivo ?? 0) +
+      Math.max(0, rawHerbaceo ?? 0);
+
+    const parsedHaTotal = idxHa >= 0 ? parseNum(cols[idxHa]) : null;
+    const haTotal = Number(
+      Math.max(
+        0.1,
+        parsedHaTotal !== null && parsedHaTotal > 0
+          ? parsedHaTotal
+          : strataExplicitSum > 0
+            ? strataExplicitSum
+            : 5.0
+      ).toFixed(2)
     );
 
-    const adult = idxAdult >= 0 ? Number.parseFloat(cols[idxAdult]) || 0 : Number((haTotal * 0.08).toFixed(2));
-    const renuevo = idxRenuevo >= 0 ? Number.parseFloat(cols[idxRenuevo]) || 0 : Number((haTotal * 0.17).toFixed(2));
-    const arbustivo = idxArbustivo >= 0 ? Number.parseFloat(cols[idxArbustivo]) || 0 : Number((haTotal * 0.35).toFixed(2));
-    const herbaceo = idxHerbaceo >= 0 ? Number.parseFloat(cols[idxHerbaceo]) || 0 : Number(Math.max(0, haTotal - adult - renuevo - arbustivo).toFixed(2));
+    let adult: number;
+    let renuevo: number;
+    let arbustivo: number;
+    let herbaceo: number;
 
-    const rawTipo = idxTipo >= 0 ? cols[idxTipo] : 'Superficial';
+    if (hasExplicitStrata) {
+      adult = Number(Math.max(0, rawAdult ?? 0).toFixed(2));
+      renuevo = Number(Math.max(0, rawRenuevo ?? 0).toFixed(2));
+      arbustivo = Number(Math.max(0, rawArbustivo ?? 0).toFixed(2));
+      herbaceo = Number(Math.max(0, rawHerbaceo ?? 0).toFixed(2));
+    } else {
+      adult = Number((haTotal * 0.08).toFixed(2));
+      renuevo = Number((haTotal * 0.17).toFixed(2));
+      arbustivo = Number((haTotal * 0.35).toFixed(2));
+      herbaceo = Number(Math.max(0, haTotal - adult - renuevo - arbustivo).toFixed(2));
+    }
+
+    const rawTipo = idxTipo >= 0 ? (cols[idxTipo] || 'Superficial') : 'Superficial';
     const tipoIncendio: FireType =
       rawTipo.toLowerCase().includes('copa')
         ? 'Copa'
@@ -719,17 +837,36 @@ export function parseConaforCsv(csvText: string): {
           ? 'Mixto'
           : 'Superficial';
 
+    const parsedDuration = idxDuration >= 0 ? parseNum(cols[idxDuration]) : null;
+    const duracionHoras =
+      parsedDuration !== null && parsedDuration > 0
+        ? Math.round(parsedDuration)
+        : Math.round(Math.max(4, Math.sqrt(haTotal) * 8));
+
+    const parsedElev = idxElev >= 0 ? parseNum(cols[idxElev]) : null;
+    const elevacionMsnm =
+      parsedElev !== null && parsedElev > 0 && parsedElev <= 5700
+        ? Math.round(parsedElev)
+        : 3100;
+
+    const parsedBrig = idxBrig >= 0 ? parseNum(cols[idxBrig]) : null;
+    const brigadistas =
+      parsedBrig !== null && parsedBrig >= 0 ? Math.round(parsedBrig) : 25;
+
     records.push({
       id: `csv-${i}`,
-      clave: idxClave >= 0 && cols[idxClave] ? cols[idxClave] : `CONAFOR-${anio}-${String(i).padStart(3, '0')}`,
+      clave:
+        idxClave >= 0 && cols[idxClave]
+          ? cols[idxClave]
+          : `CONAFOR-${anio}-${String(i).padStart(3, '0')}`,
       anio,
       mes,
       fechaInicio,
-      fechaTermino: idxEndDate >= 0 && cols[idxEndDate] ? cols[idxEndDate] : fechaInicio,
-      duracionHoras: Math.round(Math.max(4, Math.sqrt(haTotal) * 8)),
+      fechaTermino,
+      duracionHoras,
       lat,
       lng,
-      elevacionMsnm: idxElev >= 0 && Number.isFinite(Number(cols[idxElev])) ? Number(cols[idxElev]) : 3100,
+      elevacionMsnm,
       municipio: idxMun >= 0 && cols[idxMun] ? cols[idxMun] : 'Perote',
       paraje: idxParaje >= 0 && cols[idxParaje] ? cols[idxParaje] : 'Paraje registrado',
       zona: classification.zone,
@@ -737,12 +874,12 @@ export function parseConaforCsv(csvText: string): {
       causa: idxCausa >= 0 && cols[idxCausa] ? cols[idxCausa] : 'Desconocida',
       tipoIncendio,
       ecosistema: 'Bosque templado de coníferas',
-      hectareasTotal: Number(haTotal.toFixed(2)),
+      hectareasTotal: haTotal,
       hectareasArboladoAdulto: adult,
       hectareasRenuevo: renuevo,
       hectareasArbustivo: arbustivo,
       hectareasHerbaceo: herbaceo,
-      brigadistas: idxBrig >= 0 && Number.isFinite(Number(cols[idxBrig])) ? Number(cols[idxBrig]) : 25,
+      brigadistas,
     });
   }
 
@@ -767,6 +904,7 @@ export function exportIncidentsToCsv(incidents: WildfireRecord[]): string {
     'mes',
     'fecha_inicio',
     'fecha_termino',
+    'duracion_horas',
     'municipio',
     'paraje',
     'zona_estudio',
@@ -799,6 +937,7 @@ export function exportIncidentsToCsv(incidents: WildfireRecord[]): string {
       r.mes,
       r.fechaInicio,
       r.fechaTermino,
+      r.duracionHoras,
       r.municipio,
       r.paraje,
       r.zona === 'parque' ? 'Parque Nacional Cofre de Perote' : 'Buffer 3 km',

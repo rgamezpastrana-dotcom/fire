@@ -12,9 +12,11 @@ import {
   computeCauseBreakdown,
   computeCriticalSectors,
   computeDistanceGradient,
+  computeKpis,
   computeMonthlySeries,
   computeMunicipalityBreakdown,
   computeStratumBreakdown,
+  filterWildfires,
   type AnnualStatPoint,
 } from './analytics';
 import {
@@ -170,9 +172,12 @@ function renderAnnualChartDataUrl(series: AnnualStatPoint[]): string {
  * municipality breakdown, edge-effect gradient, critical sectors, and top wildfire events.
  */
 export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promise<void> {
-  const { incidents, filters, kpis, sourceInfo } = payload;
-  const effectiveYearMin = filters.selectedYear ?? filters.yearMin;
-  const effectiveYearMax = filters.selectedYear ?? filters.yearMax;
+  const { filters, sourceInfo } = payload;
+  const incidents = filterWildfires(payload.incidents, filters);
+  if (incidents.length === 0) return;
+  const kpis = computeKpis(incidents);
+  const effectiveYearMin = filters.selectedYear ?? Math.min(filters.yearMin, filters.yearMax);
+  const effectiveYearMax = filters.selectedYear ?? Math.max(filters.yearMin, filters.yearMax);
 
   const annualSeries = computeAnnualSeries(incidents, effectiveYearMin, effectiveYearMax);
   const monthlySeries = computeMonthlySeries(incidents, filters.season);
