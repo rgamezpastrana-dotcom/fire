@@ -22,9 +22,31 @@ import {
 import {
   describeActiveFilters,
   EXPORT_BASEMAP_METADATA,
+  ExportAbortError,
   renderMapPreviewForPdf,
+  type ExportExecutionOptions,
   type MapExportPayload,
 } from './exportMapPng';
+
+export interface GeneratedPdfReport {
+  blob: Blob;
+  blobUrl: string;
+  fileName: string;
+  pageCount: number;
+  usedVectorFallback: boolean;
+}
+
+function assertNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new ExportAbortError();
+  }
+}
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
 
 /**
  * Renders a crisp high-resolution annual evolution bar + line chart onto an offscreen canvas
@@ -163,18 +185,38 @@ function renderAnnualChartDataUrl(series: AnnualStatPoint[]): string {
   ctx.fillStyle = '#1E293B';
   ctx.fillText('Superficie afectada (ha)', padL + 478, legY);
 
-  return canvas.toDataURL('image/png');
+  try {
+    return canvas.toDataURL('image/png');
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 /**
- * Generates and downloads a multi-page scientific PDF report containing the active filtered
- * CONAFOR statistics, embedded cartographic map, annual series, seasonality, causes,
- * municipality breakdown, edge-effect gradient, critical sectors, and top wildfire events.
+ * Generates a multi-page scientific PDF report containing the active filtered
+ * CONAFOR statistics, embedded open-source cartographic map, annual series chart,
+ * seasonality, causes, municipality breakdown, edge-effect gradient, critical sectors,
+ * and top wildfire events. Returns a previewable Blob + URL without locking the UI.
  */
-export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promise<void> {
+export async function generateFilteredStatsPdf(
+  payload: MapExportPayload,
+  options?: ExportExecutionOptions
+): Promise<GeneratedPdfReport> {
+  assertNotAborted(options?.signal);
+  options?.onProgress?.({
+    percent: 5,
+    message: 'Calculando estadísticas filtradas y series anuales...',
+  });
+  await yieldToMainThread();
+
   const { filters, sourceInfo } = payload;
   const incidents = filterWildfires(payload.incidents, filters);
-  if (incidents.length === 0) return;
+  if (incidents.length === 0) {
+    throw new Error(
+      'No hay registros de incendios para los filtros seleccionados. Ajusta los criterios e intenta nuevamente.'
+    );
+  }
   const kpis = computeKpis(incidents);
   const effectiveYearMin = filters.selectedYear ?? Math.min(filters.yearMin, filters.yearMax);
   const effectiveYearMax = filters.selectedYear ?? Math.max(filters.yearMin, filters.yearMax);
@@ -300,7 +342,7 @@ export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promi
   y += 28;
 
   // Embedded Filtered Cartographic Map
-  const baseMapLabel = EXPORT_BASEMAP_METADATA[payload.baseMapType].label;
+  const baseMapLabel = (EXPORT_BASEMAP_METADATA[payload.baseMapType] ?? EXPORT_BASEMAP_METADATA.terrain).label;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
@@ -311,12 +353,30 @@ export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promi
   );
   y += 3;
 
-  const mapImg = await renderMapPreviewForPdf(payload);
-  const mapH = (contentW * 1220) / 1900;
+  const mapRender = await renderMapPreviewForPdf(payload, {
+    signal: options?.signal,
+    onProgress: (info) => {
+      const scaledPct = Math.round(10 + (info.percent / 100) * 55);
+      options?.onProgress?.({
+        percent: scaledPct,
+        message: info.message,
+      });
+    },
+  });
+  assertNotAborted(options?.signal);
+
+  const mapH = (contentW * 1126) / 1754;
   doc.setDrawColor(203, 213, 225);
   doc.rect(margin, y, contentW, mapH, 'S');
-  doc.addImage(mapImg, 'PNG', margin, y, contentW, mapH);
+  doc.addImage(mapRender.dataUrl, 'PNG', margin, y, contentW, mapH);
   y += mapH + 5;
+
+  options?.onProgress?.({
+    percent: 72,
+    message: 'Generando gráfica de evolución anual y tablas estadísticas...',
+  });
+  await yieldToMainThread();
+  assertNotAborted(options?.signal);
 
   // Geospatial Reference Strip
   doc.setFillColor(248, 250, 252);
@@ -602,6 +662,13 @@ export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promi
     });
   }
 
+  assertNotAborted(options?.signal);
+  options?.onProgress?.({
+    percent: 92,
+    message: 'Compilando documento PDF multipágina...',
+  });
+  await yieldToMainThread();
+
   // Add consistent page numbers & footer on all pages
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
@@ -619,6 +686,42 @@ export async function downloadFilteredStatsPdf(payload: MapExportPayload): Promi
     doc.text(`Página ${p} de ${totalPages}`, pageW - margin, pageH - 6.5, { align: 'right' });
   }
 
+  assertNotAborted(options?.signal);
   const filterSlug = buildFilterFilenameSlug(filters);
-  doc.save(`reporte_estadisticas_cofre_perote_${filterSlug}.pdf`);
+  const fileName = `reporte_estadisticas_cofre_perote_${filterSlug}.pdf`;
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+
+  options?.onProgress?.({
+    percent: 100,
+    message: 'Reporte PDF generado correctamente.',
+  });
+
+  return {
+    blob,
+    blobUrl,
+    fileName,
+    pageCount: totalPages,
+    usedVectorFallback: mapRender.usedVectorFallback,
+  };
+}
+
+/** Triggers a direct browser file download for a generated PDF report. */
+export function triggerPdfReportDownload(report: GeneratedPdfReport): void {
+  const link = document.createElement('a');
+  link.href = report.blobUrl;
+  link.download = report.fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/** Backwards-compatible helper that generates and immediately downloads the PDF. */
+export async function downloadFilteredStatsPdf(
+  payload: MapExportPayload,
+  options?: ExportExecutionOptions
+): Promise<GeneratedPdfReport> {
+  const report = await generateFilteredStatsPdf(payload, options);
+  triggerPdfReportDownload(report);
+  return report;
 }

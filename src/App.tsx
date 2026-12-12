@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Upload } from 'lucide-react';
 import { AnnualStatsView } from './components/AnnualStatsView';
 import { CriticalZonesView } from './components/CriticalZonesView';
@@ -23,11 +22,16 @@ import type {
   WildfireRecord,
 } from './types/wildfire';
 import { computeKpis, filterWildfires } from './utils/analytics';
-import { downloadMapPng300Dpi } from './utils/exportMapPng';
-import { downloadFilteredStatsPdf } from './utils/exportStatsPdf';
+import {
+  downloadMapPng,
+  ExportAbortError,
+  type ExportProgressInfo,
+} from './utils/exportMapPng';
+import {
+  generateFilteredStatsPdf,
+  type GeneratedPdfReport,
+} from './utils/exportStatsPdf';
 import { recordAndFetchVisitCount } from './utils/visitCounter';
-
-const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
 
 const DEFAULT_SOURCE_INFO: DatasetSourceInfo = {
   name: 'Serie histórica calibrada CONAFOR–CONANP (2010–2025)',
@@ -74,17 +78,23 @@ export default function App() {
   } | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [exportModalMode, setExportModalMode] = useState<ExportModalMode | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgressInfo | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<GeneratedPdfReport | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const [visitCount, setVisitCount] = useState<number | null>(null);
 
-  // Listen to global Tier 1 Google Maps quota/auth failure events
+  // Revoke PDF preview Blob URL cleanly on unmount
   useEffect(() => {
-    const handleQuota = () => setQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', handleQuota);
-    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
-  }, []);
+    return () => {
+      if (pdfPreview?.blobUrl) {
+        URL.revokeObjectURL(pdfPreview.blobUrl);
+      }
+    };
+  }, [pdfPreview]);
 
   // Record session visit and fetch live cumulative count from Firestore
   useEffect(() => {
@@ -175,15 +185,55 @@ export default function App() {
     setSelectedIncident(null);
   }, []);
 
+  const clearPdfPreview = useCallback(() => {
+    setPdfPreview((prev) => {
+      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+      return null;
+    });
+  }, []);
+
   const handleOpenExportPngModal = useCallback(() => {
     if (isExportingPng || isExportingPdf) return;
+    clearPdfPreview();
+    setExportError(null);
+    setExportNotice(null);
+    setExportProgress(null);
     setExportModalMode('png');
-  }, [isExportingPng, isExportingPdf]);
+  }, [isExportingPng, isExportingPdf, clearPdfPreview]);
 
   const handleOpenExportPdfModal = useCallback(() => {
     if (isExportingPng || isExportingPdf) return;
+    clearPdfPreview();
+    setExportError(null);
+    setExportNotice(null);
+    setExportProgress(null);
     setExportModalMode('pdf');
-  }, [isExportingPng, isExportingPdf]);
+  }, [isExportingPng, isExportingPdf, clearPdfPreview]);
+
+  const handleCancelExport = useCallback(() => {
+    if (exportAbortRef.current) {
+      exportAbortRef.current.abort();
+      exportAbortRef.current = null;
+    }
+    setIsExportingPng(false);
+    setIsExportingPdf(false);
+    setExportProgress(null);
+    setExportNotice('Operación cancelada. Puedes ajustar las opciones o cerrar esta ventana.');
+  }, []);
+
+  const handleCloseExportModal = useCallback(() => {
+    if (exportAbortRef.current) {
+      exportAbortRef.current.abort();
+      exportAbortRef.current = null;
+    }
+    setIsExportingPng(false);
+    setIsExportingPdf(false);
+    setExportProgress(null);
+    setExportError(null);
+    setExportNotice(null);
+    clearPdfPreview();
+    setExportModalMode(null);
+  }, [clearPdfPreview]);
 
   const handleConfirmExport = useCallback(
     async ({
@@ -191,16 +241,19 @@ export default function App() {
       filters: exportFilters,
       layers: exportLayers,
       baseMapType,
+      dpi,
       syncToWorkspace,
     }: ExportConfirmParams) => {
       if (isExportingPng || isExportingPdf) return;
 
+      setExportError(null);
+      setExportNotice(null);
+      clearPdfPreview();
+
       if (syncToWorkspace) {
         setFilters(exportFilters);
         setLayers(exportLayers);
-        if (baseMapType !== 'cartographic') {
-          setMapBaseType(baseMapType);
-        }
+        setMapBaseType(baseMapType);
       }
 
       const exportIncidents = filterWildfires(dataset, exportFilters);
@@ -215,27 +268,85 @@ export default function App() {
         kpis: exportKpis,
         sourceInfo,
         baseMapType,
+        dpi,
+      };
+
+      const controller = new AbortController();
+      exportAbortRef.current = controller;
+
+      const execOptions = {
+        signal: controller.signal,
+        onProgress: (info: ExportProgressInfo) => {
+          if (!controller.signal.aborted) {
+            setExportProgress(info);
+          }
+        },
       };
 
       if (mode === 'png') {
         setIsExportingPng(true);
+        setExportProgress({ percent: 4, message: 'Iniciando exportación PNG...' });
         try {
-          await downloadMapPng300Dpi(payload);
-          setExportModalMode(null);
+          const result = await downloadMapPng(payload, execOptions);
+          if (controller.signal.aborted) return;
+          if (result.usedVectorFallback) {
+            setExportNotice(
+              `Descarga completada (${result.fileName}). No fue posible descargar las teselas externas, por lo que se utilizó relieve vectorial de respaldo.`
+            );
+          } else {
+            setExportNotice(
+              `Descarga completada: ${result.fileName} (${result.width} × ${result.height} px · ${result.dpi} DPI).`
+            );
+          }
+        } catch (err) {
+          if (err instanceof ExportAbortError || controller.signal.aborted) {
+            setExportNotice('Operación cancelada. Puedes ajustar las opciones o cerrar esta ventana.');
+          } else {
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : 'Ocurrió un error inesperado al generar la imagen PNG.';
+            setExportError(
+              `No se pudo completar la exportación PNG: ${msg} Intenta con 150 DPI o con la opción «Sin mapa base».`
+            );
+          }
         } finally {
+          if (exportAbortRef.current === controller) {
+            exportAbortRef.current = null;
+          }
           setIsExportingPng(false);
+          setExportProgress(null);
         }
       } else {
         setIsExportingPdf(true);
+        setExportProgress({ percent: 4, message: 'Iniciando generación del reporte PDF...' });
         try {
-          await downloadFilteredStatsPdf(payload);
-          setExportModalMode(null);
+          const report = await generateFilteredStatsPdf(payload, execOptions);
+          if (controller.signal.aborted) {
+            URL.revokeObjectURL(report.blobUrl);
+            return;
+          }
+          setPdfPreview(report);
+        } catch (err) {
+          if (err instanceof ExportAbortError || controller.signal.aborted) {
+            setExportNotice('Operación cancelada. Puedes ajustar las opciones o cerrar esta ventana.');
+          } else {
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : 'Ocurrió un error inesperado al compilar el reporte PDF.';
+            setExportError(`No se pudo generar el reporte PDF: ${msg}`);
+          }
         } finally {
+          if (exportAbortRef.current === controller) {
+            exportAbortRef.current = null;
+          }
           setIsExportingPdf(false);
+          setExportProgress(null);
         }
       }
     },
-    [isExportingPng, isExportingPdf, dataset, sourceInfo]
+    [isExportingPng, isExportingPdf, dataset, sourceInfo, clearPdfPreview]
   );
 
   const navItems: Array<{ id: ActiveTab; label: string }> = [
@@ -247,24 +358,6 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
-      {/* Mandatory Demo Key Quota Notice Banner */}
-      {quotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       {/* Top Navigation Bar (Strict 3-Zone Contract) */}
       <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-8 z-30">
         {/* Zone 1: Single-element Brand Wordmark */}
@@ -353,30 +446,23 @@ export default function App() {
               availableMunicipalities={availableMunicipalities}
             />
 
-            <APIProvider
-              apiKey={MAPS_API_KEY}
-              language="es"
-              region="MX"
-              libraries={['marker']}
-            >
-              <WildfireMapView
-                incidents={filteredIncidents}
-                riskCells={riskCells}
-                layers={layers}
-                activeZone={filters.zone}
-                mapBaseType={mapBaseType}
-                selectedIncident={selectedIncident}
-                onSelectIncident={setSelectedIncident}
-                targetCamera={targetCamera}
-                yearBounds={sourceInfo.yearSpan}
-                selectedYear={filters.selectedYear}
-                onSelectYear={handleSelectYear}
-                onExportMapPng={handleOpenExportPngModal}
-                onExportStatsPdf={handleOpenExportPdfModal}
-                isExportingPng={isExportingPng}
-                isExportingPdf={isExportingPdf}
-              />
-            </APIProvider>
+            <WildfireMapView
+              incidents={filteredIncidents}
+              riskCells={riskCells}
+              layers={layers}
+              activeZone={filters.zone}
+              mapBaseType={mapBaseType}
+              selectedIncident={selectedIncident}
+              onSelectIncident={setSelectedIncident}
+              targetCamera={targetCamera}
+              yearBounds={sourceInfo.yearSpan}
+              selectedYear={filters.selectedYear}
+              onSelectYear={handleSelectYear}
+              onExportMapPng={handleOpenExportPngModal}
+              onExportStatsPdf={handleOpenExportPdfModal}
+              isExportingPng={isExportingPng}
+              isExportingPdf={isExportingPdf}
+            />
           </>
         )}
 
@@ -458,10 +544,10 @@ export default function App() {
         onRestoreDefault={handleRestoreDefault}
       />
 
-      {/* Unified Filtered Export Configuration Modal (PNG 300 DPI & PDF Report) */}
+      {/* Unified Filtered Export Configuration Modal (PNG 96/150/300 DPI & PDF Report) */}
       <ExportConfigModal
         mode={exportModalMode}
-        onClose={() => setExportModalMode(null)}
+        onClose={handleCloseExportModal}
         dataset={dataset}
         currentFilters={filters}
         currentLayers={layers}
@@ -470,6 +556,12 @@ export default function App() {
         availableMunicipalities={availableMunicipalities}
         availableCauses={availableCauses}
         isExporting={isExportingPng || isExportingPdf}
+        progress={exportProgress}
+        errorMessage={exportError}
+        noticeMessage={exportNotice}
+        pdfPreview={pdfPreview}
+        onCancelExport={handleCancelExport}
+        onClearPdfPreview={clearPdfPreview}
         onConfirmExport={handleConfirmExport}
       />
     </div>

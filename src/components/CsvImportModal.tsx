@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, RotateCcw, Upload, X } from 'lucide-react';
 import {
   CONAFOR_DEFAULT_DATASET,
@@ -25,6 +25,15 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successNote, setSuccessNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (evt: KeyboardEvent) => {
+      if (evt.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -84,10 +93,13 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[2000] bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="csv-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-lg w-full overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">

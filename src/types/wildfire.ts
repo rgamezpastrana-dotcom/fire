@@ -22,9 +22,9 @@ export type Municipality =
 
 export type RiskLevel = 'Muy Alto' | 'Alto' | 'Medio' | 'Moderado' | 'Bajo';
 
-export type MapBaseType = 'terrain' | 'satellite' | 'hybrid' | 'roadmap';
+export type MapBaseType = 'terrain' | 'topo' | 'satellite' | 'hybrid' | 'roadmap' | 'none';
 
-export type ExportBaseMapType = MapBaseType | 'cartographic';
+export type ExportBaseMapType = MapBaseType;
 
 export type ActiveTab = 'mapa' | 'estadisticas' | 'zonas' | 'registro';
 

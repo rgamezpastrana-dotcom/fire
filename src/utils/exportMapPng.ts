@@ -1,3 +1,4 @@
+import { OPEN_BASEMAPS } from '../data/basemaps';
 import {
   BUFFER_3KM_OUTER_PATH,
   BUFFER_BOUNDS,
@@ -24,6 +25,61 @@ import {
   type KpiSummary,
 } from './analytics';
 
+export type ExportDpi = 96 | 150 | 300;
+
+export interface ExportDpiSpec {
+  dpi: ExportDpi;
+  width: number;
+  height: number;
+  tileZoom: number;
+  label: string;
+  usage: string;
+}
+
+export const EXPORT_DPI_SPECS: Record<ExportDpi, ExportDpiSpec> = {
+  96: {
+    dpi: 96,
+    width: 1123,
+    height: 794,
+    tileZoom: 12,
+    label: '96 DPI · Web',
+    usage: 'Ligero para pantalla y presentaciones (1123 × 794 px)',
+  },
+  150: {
+    dpi: 150,
+    width: 1754,
+    height: 1240,
+    tileZoom: 13,
+    label: '150 DPI · Informes',
+    usage: 'Equilibrio entre nitidez y peso (1754 × 1240 px)',
+  },
+  300: {
+    dpi: 300,
+    width: 3508,
+    height: 2480,
+    tileZoom: 14,
+    label: '300 DPI · Publicación',
+    usage: 'Alta resolución para impresión A4 y artículos (3508 × 2480 px)',
+  },
+};
+
+export interface ExportProgressInfo {
+  percent: number;
+  message: string;
+}
+
+export interface ExportExecutionOptions {
+  signal?: AbortSignal;
+  onProgress?: (info: ExportProgressInfo) => void;
+}
+
+export class ExportAbortError extends Error {
+  constructor(message = 'Operación cancelada por el usuario.') {
+    super(message);
+    this.name = 'ExportAbortError';
+  }
+}
+
 export interface MapExportPayload {
   incidents: WildfireRecord[];
   riskCells: RiskHexCell[];
@@ -32,6 +88,17 @@ export interface MapExportPayload {
   kpis: KpiSummary;
   sourceInfo: DatasetSourceInfo;
   baseMapType: ExportBaseMapType;
+  dpi?: ExportDpi;
+}
+
+export interface MapExportResult {
+  fileName: string;
+  dpi: ExportDpi;
+  width: number;
+  height: number;
+  tilesLoaded: number;
+  tilesTotal: number;
+  usedVectorFallback: boolean;
 }
 
 export const EXPORT_BASEMAP_METADATA: Record<
@@ -41,58 +108,61 @@ export const EXPORT_BASEMAP_METADATA: Record<
     shortDesc: string;
     attribution: string;
     isDark: boolean;
-    tileLayers: string[];
+    isBlankWhite?: boolean;
+    tileLayers: Array<{ url: string; maxNativeZoom: number; subdomains?: string[] }>;
+    fallbackId: ExportBaseMapType | null;
   }
 > = {
   terrain: {
-    label: 'Terreno',
-    shortDesc: 'Relieve topográfico, curvas de nivel e hidrografía',
-    attribution: 'Mapa base: Esri World Topo Map',
-    isDark: false,
-    tileLayers: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-    ],
+    label: OPEN_BASEMAPS.terrain.label,
+    shortDesc: OPEN_BASEMAPS.terrain.shortDesc,
+    attribution: OPEN_BASEMAPS.terrain.exportAttributionPlain,
+    isDark: OPEN_BASEMAPS.terrain.isDark,
+    tileLayers: OPEN_BASEMAPS.terrain.exportLayers,
+    fallbackId: OPEN_BASEMAPS.terrain.fallbackId,
+  },
+  topo: {
+    label: OPEN_BASEMAPS.topo.label,
+    shortDesc: OPEN_BASEMAPS.topo.shortDesc,
+    attribution: OPEN_BASEMAPS.topo.exportAttributionPlain,
+    isDark: OPEN_BASEMAPS.topo.isDark,
+    tileLayers: OPEN_BASEMAPS.topo.exportLayers,
+    fallbackId: OPEN_BASEMAPS.topo.fallbackId,
   },
   satellite: {
-    label: 'Satélite',
-    shortDesc: 'Imagen satelital de alta resolución de cobertura forestal',
-    attribution: 'Mapa base: Esri World Imagery',
-    isDark: true,
-    tileLayers: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    ],
+    label: OPEN_BASEMAPS.satellite.label,
+    shortDesc: OPEN_BASEMAPS.satellite.shortDesc,
+    attribution: OPEN_BASEMAPS.satellite.exportAttributionPlain,
+    isDark: OPEN_BASEMAPS.satellite.isDark,
+    tileLayers: OPEN_BASEMAPS.satellite.exportLayers,
+    fallbackId: OPEN_BASEMAPS.satellite.fallbackId,
   },
   hybrid: {
-    label: 'Híbrido',
-    shortDesc: 'Imagen satelital con etiquetas de localidades y caminos',
-    attribution: 'Mapa base: Esri World Imagery & Reference',
-    isDark: true,
-    tileLayers: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-    ],
+    label: OPEN_BASEMAPS.hybrid.label,
+    shortDesc: OPEN_BASEMAPS.hybrid.shortDesc,
+    attribution: OPEN_BASEMAPS.hybrid.exportAttributionPlain,
+    isDark: OPEN_BASEMAPS.hybrid.isDark,
+    tileLayers: OPEN_BASEMAPS.hybrid.exportLayers,
+    fallbackId: OPEN_BASEMAPS.hybrid.fallbackId,
   },
   roadmap: {
-    label: 'Mapa',
-    shortDesc: 'Cartografía vial, límites y localidades sobre fondo claro',
-    attribution: 'Mapa base: Esri World Street Map',
-    isDark: false,
-    tileLayers: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    ],
+    label: OPEN_BASEMAPS.roadmap.label,
+    shortDesc: OPEN_BASEMAPS.roadmap.shortDesc,
+    attribution: OPEN_BASEMAPS.roadmap.exportAttributionPlain,
+    isDark: OPEN_BASEMAPS.roadmap.isDark,
+    tileLayers: OPEN_BASEMAPS.roadmap.exportLayers,
+    fallbackId: OPEN_BASEMAPS.roadmap.fallbackId,
   },
-  cartographic: {
-    label: 'Cartográfico limpio',
-    shortDesc: 'Fondo vectorial minimalista optimizado para impresión académica',
-    attribution: 'Mapa base: Relieve cartográfico vectorial (PNCP)',
+  none: {
+    label: OPEN_BASEMAPS.none.label,
+    shortDesc: OPEN_BASEMAPS.none.shortDesc,
+    attribution: OPEN_BASEMAPS.none.exportAttributionPlain,
     isDark: false,
+    isBlankWhite: true,
     tileLayers: [],
+    fallbackId: null,
   },
 };
-
-// 300 DPI in pixels per meter: 300 / 0.0254 = 11811.0236 -> 11811
-const PIXELS_PER_METER_300_DPI = 11811;
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -114,14 +184,21 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+function assertNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new ExportAbortError();
+  }
+}
+
 /**
- * Injects a valid PNG pHYs chunk encoding 300 × 300 DPI (11,811 px/m, unit=1)
- * immediately after the IHDR chunk so desktop GIS/DTP tools read native 300 DPI metadata.
+ * Injects a valid PNG pHYs chunk encoding the exact target DPI (96, 150, or 300 DPI)
+ * immediately after the IHDR chunk so desktop GIS/DTP tools read native print scale.
  */
-function injectPng300DpiMetadata(pngBytes: Uint8Array): Uint8Array {
+function injectPngDpiMetadata(pngBytes: Uint8Array, dpi: ExportDpi): Uint8Array {
   const insertOffset = 33;
   if (pngBytes.length < insertOffset) return pngBytes;
 
+  const pixelsPerMeter = Math.round(dpi / 0.0254);
   const physChunk = new Uint8Array(21);
   const view = new DataView(physChunk.buffer);
   view.setUint32(0, 9, false);
@@ -129,8 +206,8 @@ function injectPng300DpiMetadata(pngBytes: Uint8Array): Uint8Array {
   physChunk[5] = 0x48; // H
   physChunk[6] = 0x59; // Y
   physChunk[7] = 0x73; // s
-  view.setUint32(8, PIXELS_PER_METER_300_DPI, false);
-  view.setUint32(12, PIXELS_PER_METER_300_DPI, false);
+  view.setUint32(8, pixelsPerMeter, false);
+  view.setUint32(12, pixelsPerMeter, false);
   physChunk[16] = 1; // meter
 
   const crcValue = crc32(physChunk.subarray(4, 17));
@@ -162,8 +239,29 @@ function mercYToLat(my: number): number {
   return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 
-function loadCorsImage(url: string, timeoutMs = 6500): Promise<HTMLImageElement | null> {
+type DecodedTile = ImageBitmap | HTMLImageElement;
+
+function releaseTile(tile: DecodedTile | null): void {
+  if (!tile) return;
+  if (typeof ImageBitmap !== 'undefined' && tile instanceof ImageBitmap) {
+    try {
+      tile.close();
+    } catch {
+      // Ignore already-closed bitmap
+    }
+  }
+}
+
+function loadCorsImageElement(
+  url: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     let settled = false;
@@ -171,12 +269,71 @@ function loadCorsImage(url: string, timeoutMs = 6500): Promise<HTMLImageElement 
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
+    const onAbort = () => {
+      img.src = '';
+      finish(null);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     const timer = window.setTimeout(() => finish(null), timeoutMs);
     img.onload = () => finish(img);
     img.onerror = () => finish(null);
     img.src = url;
+  });
+}
+
+/**
+ * Loads a single map tile strictly via authorized CORS (fetch mode: 'cors', credentials: 'omit')
+ * with timeout and AbortSignal cancellation so it never taints the export canvas or hangs the UI.
+ */
+async function loadAuthorizedCorsTile(
+  url: string,
+  timeoutMs = 6500,
+  signal?: AbortSignal
+): Promise<DecodedTile | null> {
+  assertNotAborted(signal);
+
+  const localController = new AbortController();
+  const onParentAbort = () => localController.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+  const timer = window.setTimeout(() => localController.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      signal: localController.signal,
+    });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    assertNotAborted(signal);
+
+    if (typeof createImageBitmap === 'function') {
+      return await createImageBitmap(blob);
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      return await loadCorsImageElement(objectUrl, timeoutMs, signal);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    if (signal?.aborted) {
+      throw new ExportAbortError();
+    }
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
   });
 }
 
@@ -240,23 +397,41 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+interface CanvasRenderOutput {
+  canvas: HTMLCanvasElement;
+  tilesLoaded: number;
+  tilesTotal: number;
+  usedVectorFallback: boolean;
+}
+
 /**
  * Renders the publication-grade cartographic map of Parque Nacional Cofre de Perote + 3 km buffer
- * using exact Web Mercator (EPSG:3857) alignment so chosen basemap tiles (Terreno, Satélite,
- * Híbrido, Mapa, o Cartográfico limpio) match every polygon, buffer, KDE hexagon, and marker
- * to sub-pixel precision.
+ * using exact Web Mercator (EPSG:3857) alignment matching Leaflet's open-access basemap tiles
+ * (Relieve, Topográfico, Satélite, Híbrido, Mapa OSM, o Cartográfico limpio) at 96, 150, or 300 DPI.
  */
 async function renderCartographicCanvas(
   payload: MapExportPayload,
   width: number,
   height: number,
-  includeCartouche: boolean
-): Promise<HTMLCanvasElement> {
+  includeCartouche: boolean,
+  tileZoom: number,
+  dpiLabel: ExportDpi,
+  options?: ExportExecutionOptions
+): Promise<CanvasRenderOutput> {
+  assertNotAborted(options?.signal);
+  options?.onProgress?.({
+    percent: 8,
+    message: 'Preparando lienzo cartográfico y proyección EPSG:3857...',
+  });
+  await yieldToMainThread();
+
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
+    canvas.width = 0;
+    canvas.height = 0;
     throw new Error('No se pudo inicializar el contexto gráfico para exportar el mapa.');
   }
 
@@ -325,73 +500,162 @@ async function renderCartographicCanvas(
   ctx.rect(mapX, mapY, mapW, mapH);
   ctx.clip();
 
-  // Fallback topographic / dark base fill (also used directly for 'cartographic' mode)
+  // Pure white thematic background for 'Sin mapa base', or subtle tone before raster tiles
   const summitPt = project(19.4942, -97.1478);
-  const bgGrad = ctx.createRadialGradient(
-    summitPt.x,
-    summitPt.y,
-    40 * s,
-    summitPt.x,
-    summitPt.y,
-    mapW * 0.72
-  );
-  if (baseMeta.isDark) {
-    bgGrad.addColorStop(0, '#1E293B');
-    bgGrad.addColorStop(1, '#0F172A');
+  if (baseMeta.isBlankWhite) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(mapX, mapY, mapW, mapH);
   } else {
-    bgGrad.addColorStop(0, '#E8EFEA');
-    bgGrad.addColorStop(0.35, '#EFF4F0');
-    bgGrad.addColorStop(0.75, '#F5F7F4');
-    bgGrad.addColorStop(1, '#F8FAFC');
+    const bgGrad = ctx.createRadialGradient(
+      summitPt.x,
+      summitPt.y,
+      40 * s,
+      summitPt.x,
+      summitPt.y,
+      mapW * 0.72
+    );
+    if (baseMeta.isDark) {
+      bgGrad.addColorStop(0, '#1E293B');
+      bgGrad.addColorStop(1, '#0F172A');
+    } else {
+      bgGrad.addColorStop(0, '#F1F5F3');
+      bgGrad.addColorStop(1, '#F8FAFC');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(mapX, mapY, mapW, mapH);
   }
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(mapX, mapY, mapW, mapH);
 
-  // Fetch and draw real Web Mercator basemap tiles matching the selected base map
-  let drewTiles = false;
-  if (baseMeta.tileLayers.length > 0) {
-    // Choose optimal tile zoom: z=14 for 300 DPI print (~2300 px native), z=13 for compact PDF preview
-    const zoom = width >= 2600 ? 14 : 13;
-    const numTiles = Math.pow(2, zoom);
-    const xMin = Math.max(0, Math.floor(minMX * numTiles));
-    const xMax = Math.min(numTiles - 1, Math.floor(maxMX * numTiles));
-    const yMin = Math.max(0, Math.floor(minMY * numTiles));
-    const yMax = Math.min(numTiles - 1, Math.floor(maxMY * numTiles));
+  // Helper to fetch and paint a basemap's authorized CORS tile layers in batches of 6
+  const drawProviderTiles = async (
+    providerLayers: Array<{ url: string; maxNativeZoom: number; subdomains?: string[] }>,
+    progressPrefix: string
+  ): Promise<{ loaded: number; total: number }> => {
+    if (providerLayers.length === 0) return { loaded: 0, total: 0 };
 
-    const tileCoords: Array<{ x: number; y: number }> = [];
-    for (let tx = xMin; tx <= xMax; tx++) {
-      for (let ty = yMin; ty <= yMax; ty++) {
-        tileCoords.push({ x: tx, y: ty });
+    let loaded = 0;
+    let total = 0;
+    const layerJobs = providerLayers.map((layer) => {
+      const zoom = Math.min(tileZoom, layer.maxNativeZoom);
+      const numTiles = Math.pow(2, zoom);
+      const xMin = Math.max(0, Math.floor(minMX * numTiles));
+      const xMax = Math.min(numTiles - 1, Math.floor(maxMX * numTiles));
+      const yMin = Math.max(0, Math.floor(minMY * numTiles));
+      const yMax = Math.min(numTiles - 1, Math.floor(maxMY * numTiles));
+      const coords: Array<{ x: number; y: number }> = [];
+      for (let tx = xMin; tx <= xMax; tx++) {
+        for (let ty = yMin; ty <= yMax; ty++) {
+          coords.push({ x: tx, y: ty });
+        }
+      }
+      total += coords.length;
+      return { layer, zoom, numTiles, coords };
+    });
+
+    let processed = 0;
+    const BATCH_SIZE = 6;
+
+    for (const job of layerJobs) {
+      const subs = job.layer.subdomains ?? ['a', 'b', 'c'];
+      for (let start = 0; start < job.coords.length; start += BATCH_SIZE) {
+        assertNotAborted(options?.signal);
+        const batch = job.coords.slice(start, start + BATCH_SIZE);
+
+        const decodedBatch = await Promise.all(
+          batch.map(({ x, y }, offset) => {
+            const tileIdx = start + offset;
+            const url = job.layer.url
+              .replace('{s}', subs[tileIdx % subs.length])
+              .replace('{z}', String(job.zoom))
+              .replace('{y}', String(y))
+              .replace('{x}', String(x));
+            return loadAuthorizedCorsTile(url, 6500, options?.signal);
+          })
+        );
+
+        assertNotAborted(options?.signal);
+
+        decodedBatch.forEach((tile, offset) => {
+          processed += 1;
+          if (!tile) return;
+          const { x, y } = batch[offset];
+          const tLeft = mapX + ((x / job.numTiles - minMX) / (maxMX - minMX)) * mapW;
+          const tRight = mapX + (((x + 1) / job.numTiles - minMX) / (maxMX - minMX)) * mapW;
+          const tTop = mapY + ((y / job.numTiles - minMY) / (maxMY - minMY)) * mapH;
+          const tBottom = mapY + (((y + 1) / job.numTiles - minMY) / (maxMY - minMY)) * mapH;
+          ctx.drawImage(tile, tLeft, tTop, tRight - tLeft + 0.6, tBottom - tTop + 0.6);
+          releaseTile(tile);
+          loaded += 1;
+        });
+
+        const tileProgress = total > 0 ? Math.round(12 + (processed / total) * 58) : 70;
+        options?.onProgress?.({
+          percent: tileProgress,
+          message: `${progressPrefix} (${processed}/${total})...`,
+        });
+        await yieldToMainThread();
       }
     }
 
-    for (const template of baseMeta.tileLayers) {
-      const images = await Promise.all(
-        tileCoords.map(({ x, y }) => {
-          const url = template
-            .replace('{z}', String(zoom))
-            .replace('{y}', String(y))
-            .replace('{x}', String(x));
-          return loadCorsImage(url);
-        })
-      );
+    return { loaded, total };
+  };
 
-      images.forEach((img, idx) => {
-        if (!img) return;
-        drewTiles = true;
-        const { x, y } = tileCoords[idx];
-        const tLeft = mapX + ((x / numTiles - minMX) / (maxMX - minMX)) * mapW;
-        const tRight = mapX + (((x + 1) / numTiles - minMX) / (maxMX - minMX)) * mapW;
-        const tTop = mapY + ((y / numTiles - minMY) / (maxMY - minMY)) * mapH;
-        const tBottom = mapY + (((y + 1) / numTiles - minMY) / (maxMY - minMY)) * mapH;
-        // Slight 0.6px overlap eliminates sub-pixel hairline seams between adjacent raster tiles
-        ctx.drawImage(img, tLeft, tTop, tRight - tLeft + 0.6, tBottom - tTop + 0.6);
-      });
+  let drewTiles = false;
+  let tilesLoaded = 0;
+  let tilesTotal = 0;
+  let effectiveAttribution = baseMeta.attribution;
+
+  if (baseMeta.tileLayers.length > 0) {
+    try {
+      const primaryRes = await drawProviderTiles(
+        baseMeta.tileLayers,
+        'Cargando teselas cartográficas'
+      );
+      tilesLoaded = primaryRes.loaded;
+      tilesTotal = primaryRes.total;
+      drewTiles = primaryRes.loaded > 0;
+
+      // Automatic failover to open fallback provider if primary tile server failed
+      if (!drewTiles && baseMeta.fallbackId) {
+        const fbMeta = EXPORT_BASEMAP_METADATA[baseMeta.fallbackId];
+        if (fbMeta && fbMeta.tileLayers.length > 0) {
+          options?.onProgress?.({
+            percent: 40,
+            message: `Activando mapa base de respaldo (${fbMeta.label})...`,
+          });
+          const fbRes = await drawProviderTiles(
+            fbMeta.tileLayers,
+            `Cargando respaldo ${fbMeta.label}`
+          );
+          if (fbRes.loaded > 0) {
+            drewTiles = true;
+            tilesLoaded = fbRes.loaded;
+            tilesTotal = fbRes.total;
+            effectiveAttribution = `${fbMeta.attribution} (respaldo automático)`;
+          }
+        }
+      }
+
+      if (!drewTiles) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(mapX, mapY, mapW, mapH);
+        effectiveAttribution = 'Mapa base: Sin mapa base (respaldo temático blanco)';
+      }
+    } catch (err) {
+      canvas.width = 0;
+      canvas.height = 0;
+      throw err;
     }
   }
 
-  // Subtle contour guides if using clean 'cartographic' mode or if offline fallback occurred
-  if (!drewTiles) {
+  assertNotAborted(options?.signal);
+  options?.onProgress?.({
+    percent: 76,
+    message: 'Dibujando polígonos, malla KDE, incendios y simbología...',
+  });
+  await yieldToMainThread();
+
+  // Only draw subtle topographic guide rings if offline fallback occurred (keep 'none' pure white!)
+  if (!drewTiles && !baseMeta.isBlankWhite) {
     ctx.strokeStyle = baseMeta.isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(100, 116, 139, 0.16)';
     ctx.lineWidth = 1.5 * s;
     [1.2, 2.5, 4.1].forEach((rKm) => {
@@ -1001,8 +1265,8 @@ async function renderCartographicCanvas(
       day: 'numeric',
     });
     const metaLines = [
-      `CRS: EPSG:3857 / Retícula WGS84 · 300 DPI (A4)`,
-      `${baseMeta.attribution}`,
+      `CRS: EPSG:3857 / Retícula WGS84 · ${dpiLabel} DPI (A4 · ${width}×${height} px)`,
+      `${effectiveAttribution}`,
       `Perímetro PNCP: ${PARK_PERIMETER_KM} km · Total: ${TOTAL_STUDY_AREA_HA.toLocaleString('es-MX')} ha`,
       `Datos: ${sourceInfo.name}`,
       `Emisión: ${todayStr}`,
@@ -1014,45 +1278,126 @@ async function renderCartographicCanvas(
     });
   }
 
-  return canvas;
+  return {
+    canvas,
+    tilesLoaded,
+    tilesTotal,
+    usedVectorFallback: baseMeta.tileLayers.length > 0 && !drewTiles,
+  };
 }
 
 /**
- * Generates and downloads a publication-grade 300 DPI PNG map (A4 Landscape: 3508 × 2480 px)
- * with embedded PNG pHYs 300 DPI metadata and the user's selected basemap layer.
+ * Generates and downloads a publication-grade PNG map at 96, 150, or 300 DPI (A4 Landscape)
+ * with embedded PNG pHYs DPI metadata, open-access basemap tiles, and immediate canvas cleanup.
  */
-export async function downloadMapPng300Dpi(payload: MapExportPayload): Promise<void> {
-  const canvas = await renderCartographicCanvas(payload, 3508, 2480, true);
+export async function downloadMapPng(
+  payload: MapExportPayload,
+  options?: ExportExecutionOptions
+): Promise<MapExportResult> {
+  const dpi: ExportDpi = payload.dpi ?? 300;
+  const spec = EXPORT_DPI_SPECS[dpi] ?? EXPORT_DPI_SPECS[300];
 
-  const rawBlob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('No se pudo generar la imagen PNG.'))),
-      'image/png'
+  const { canvas, tilesLoaded, tilesTotal, usedVectorFallback } =
+    await renderCartographicCanvas(
+      payload,
+      spec.width,
+      spec.height,
+      true,
+      spec.tileZoom,
+      dpi,
+      options
     );
-  });
 
-  const arrayBuffer = await rawBlob.arrayBuffer();
-  const dpiEncodedBytes = injectPng300DpiMetadata(new Uint8Array(arrayBuffer));
-  const finalBlob = new Blob([dpiEncodedBytes.buffer as ArrayBuffer], { type: 'image/png' });
+  try {
+    assertNotAborted(options?.signal);
+    options?.onProgress?.({
+      percent: 88,
+      message: `Codificando lámina PNG (${dpi} DPI · ${spec.width}×${spec.height} px)...`,
+    });
+    await yieldToMainThread();
 
-  const filterSlug = buildFilterFilenameSlug(payload.filters);
-  const fileName = `mapa_cofre_perote_${payload.baseMapType}_${filterSlug}_300dpi.png`;
+    const rawBlob = await new Promise<Blob>((resolve, reject) => {
+      try {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('No se pudo codificar la imagen PNG.'))),
+          'image/png'
+        );
+      } catch (err) {
+        reject(err);
+      }
+    });
 
-  const url = URL.createObjectURL(finalBlob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+    assertNotAborted(options?.signal);
+    const arrayBuffer = await rawBlob.arrayBuffer();
+    const dpiEncodedBytes = injectPngDpiMetadata(new Uint8Array(arrayBuffer), dpi);
+    const finalBlob = new Blob([dpiEncodedBytes.buffer as ArrayBuffer], { type: 'image/png' });
+
+    const filterSlug = buildFilterFilenameSlug(payload.filters);
+    const fileName = `mapa_cofre_perote_${payload.baseMapType}_${filterSlug}_${dpi}dpi.png`;
+
+    options?.onProgress?.({
+      percent: 100,
+      message: 'Descarga lista.',
+    });
+
+    const url = URL.createObjectURL(finalBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+    return {
+      fileName,
+      dpi,
+      width: spec.width,
+      height: spec.height,
+      tilesLoaded,
+      tilesTotal,
+      usedVectorFallback,
+    };
+  } finally {
+    // Release high-resolution canvas framebuffer immediately to keep memory footprint low
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/** Backwards-compatible alias defaulting to 300 DPI. */
+export async function downloadMapPng300Dpi(
+  payload: MapExportPayload,
+  options?: ExportExecutionOptions
+): Promise<MapExportResult> {
+  return downloadMapPng({ ...payload, dpi: payload.dpi ?? 300 }, options);
 }
 
 /**
- * Renders a crisp high-resolution map-only image (with the user's chosen basemap)
+ * Renders a crisp high-resolution map-only image (with the user's chosen open-access basemap)
  * as PNG Data URL for embedding inside the filtered PDF statistics report.
  */
-export async function renderMapPreviewForPdf(payload: MapExportPayload): Promise<string> {
-  const canvas = await renderCartographicCanvas(payload, 1900, 1220, false);
-  return canvas.toDataURL('image/png');
+export async function renderMapPreviewForPdf(
+  payload: MapExportPayload,
+  options?: ExportExecutionOptions
+): Promise<{ dataUrl: string; usedVectorFallback: boolean }> {
+  const { canvas, usedVectorFallback } = await renderCartographicCanvas(
+    payload,
+    1754,
+    1126,
+    false,
+    13,
+    150,
+    options
+  );
+  try {
+    assertNotAborted(options?.signal);
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      usedVectorFallback,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }

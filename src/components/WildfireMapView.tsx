@@ -1,24 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
-  AdvancedMarker,
-  InfoWindow,
-  Map as GoogleMap,
-  useMap,
-} from '@vis.gl/react-google-maps';
-import {
-  Compass,
+  AlertTriangle,
   FileDown,
   Flame,
   ImageDown,
   Layers,
   Loader2,
   Maximize2,
-  Mountain,
   Pause,
   Play,
   RotateCcw,
   X,
 } from 'lucide-react';
+import { OPEN_BASEMAPS, OSM_LIVE_MIRROR_LAYER } from '../data/basemaps';
 import {
   BUFFER_3KM_OUTER_PATH,
   BUFFER_3KM_RING_PATHS,
@@ -61,221 +57,40 @@ interface WildfireMapViewProps {
   isExportingPdf: boolean;
 }
 
-interface VectorOverlaysProps {
-  layers: LayerVisibility;
-  activeZone: FilterState['zone'];
-  riskCells: RiskHexCell[];
-  selectedHexId: string | null;
-  onSelectHex: (cell: RiskHexCell | null) => void;
-  mapBaseType: MapBaseType;
-  targetCamera: MapTargetCamera | null;
-  fitToken: number;
-}
-
-/**
- * Renders imperative Google Maps vector overlays (Park polygon, 3 km geodesic buffer ring,
- * dashed buffer boundary, and KDE hexagonal risk choropleth) using refs for clean lifecycle management.
- */
-function GeospatialVectorOverlays({
-  layers,
-  activeZone,
-  riskCells,
-  selectedHexId,
-  onSelectHex,
-  mapBaseType,
-  targetCamera,
-  fitToken,
-}: VectorOverlaysProps) {
-  const map = useMap();
-  const parkPolyRef = useRef<google.maps.Polygon | null>(null);
-  const bufferRingPolyRef = useRef<google.maps.Polygon | null>(null);
-  const bufferOutlineRef = useRef<google.maps.Polyline | null>(null);
-  const hexPolysRef = useRef<google.maps.Polygon[]>([]);
-  const onSelectHexRef = useRef(onSelectHex);
-
-  useEffect(() => {
-    onSelectHexRef.current = onSelectHex;
-  }, [onSelectHex]);
-
-  // Sync base map type
-  useEffect(() => {
-    if (!map) return;
-    map.setMapTypeId(mapBaseType);
-  }, [map, mapBaseType]);
-
-  // Fit bounds when user clicks "Encuadrar área de estudio"
-  useEffect(() => {
-    if (!map || fitToken === 0) return;
-    map.fitBounds(BUFFER_BOUNDS, { top: 44, bottom: 84, left: 44, right: 44 });
-  }, [map, fitToken]);
-
-  // Fly to requested target location (e.g. from Critical Zones or Table view)
-  useEffect(() => {
-    if (!map || !targetCamera) return;
-    map.panTo({ lat: targetCamera.lat, lng: targetCamera.lng });
-    map.setZoom(targetCamera.zoom);
-  }, [map, targetCamera?.token]);
-
-  // Park Polygon & 3 km Geodesic Buffer Ring
-  useEffect(() => {
-    if (!map || typeof google === 'undefined' || !google.maps) return;
-
-    if (parkPolyRef.current) {
-      parkPolyRef.current.setMap(null);
-      parkPolyRef.current = null;
-    }
-    if (bufferRingPolyRef.current) {
-      bufferRingPolyRef.current.setMap(null);
-      bufferRingPolyRef.current = null;
-    }
-    if (bufferOutlineRef.current) {
-      bufferOutlineRef.current.setMap(null);
-      bufferOutlineRef.current = null;
-    }
-
-    const isDarkBase = mapBaseType === 'satellite' || mapBaseType === 'hybrid';
-    const isParkMuted = activeZone === 'buffer_3km';
-    const isBufferMuted = activeZone === 'parque';
-
-    if (layers.buffer3km) {
-      // Shaded annular 3 km ring around the Park polygon (muted when filtering strictly to Park)
-      bufferRingPolyRef.current = new google.maps.Polygon({
-        paths: BUFFER_3KM_RING_PATHS,
-        strokeOpacity: 0,
-        fillColor: '#D97706',
-        fillOpacity: isBufferMuted ? 0 : isDarkBase ? 0.16 : 0.1,
-        clickable: false,
-        zIndex: 10,
-        map,
-      });
-
-      // Dashed cartographic outer 3 km perimeter
-      bufferOutlineRef.current = new google.maps.Polyline({
-        path: BUFFER_3KM_OUTER_PATH,
-        strokeOpacity: 0,
-        clickable: false,
-        zIndex: 16,
-        icons: [
-          {
-            icon: {
-              path: 'M 0,-1 0,1',
-              strokeOpacity: isBufferMuted ? 0.35 : 0.92,
-              strokeColor: isDarkBase ? '#FBBF24' : '#B45309',
-              strokeWeight: isBufferMuted ? 1.8 : 2.5,
-              scale: 3.2,
-            },
-            offset: '0',
-            repeat: '14px',
-          },
-        ],
-        map,
-      });
-    }
-
-    if (layers.parkPolygon) {
-      parkPolyRef.current = new google.maps.Polygon({
-        paths: PARK_POLYGON_PATH,
-        strokeColor: isDarkBase ? '#2DD4BF' : '#0F766E',
-        strokeOpacity: isParkMuted ? 0.5 : 0.95,
-        strokeWeight: isParkMuted ? 2.0 : 2.8,
-        fillColor: '#0F766E',
-        fillOpacity: isParkMuted ? 0 : isDarkBase ? 0.15 : 0.11,
-        clickable: false,
-        zIndex: 20,
-        map,
-      });
-    }
-
-    return () => {
-      if (parkPolyRef.current) {
-        parkPolyRef.current.setMap(null);
-        parkPolyRef.current = null;
-      }
-      if (bufferRingPolyRef.current) {
-        bufferRingPolyRef.current.setMap(null);
-        bufferRingPolyRef.current = null;
-      }
-      if (bufferOutlineRef.current) {
-        bufferOutlineRef.current.setMap(null);
-        bufferOutlineRef.current = null;
-      }
-    };
-  }, [map, layers.parkPolygon, layers.buffer3km, mapBaseType, activeZone]);
-
-  // Hexagonal KDE Risk Density Layer
-  useEffect(() => {
-    if (!map || typeof google === 'undefined' || !google.maps) return;
-
-    hexPolysRef.current.forEach((p) => p.setMap(null));
-    hexPolysRef.current = [];
-
-    if (!layers.riskHeatmap || riskCells.length === 0) return;
-
-    const created: google.maps.Polygon[] = riskCells.map((cell) => {
-      const palette = RISK_COLORS[cell.riskLevel];
-      const isSelected = cell.id === selectedHexId;
-      const baseOpacity =
-        cell.riskLevel === 'Muy Alto'
-          ? 0.56
-          : cell.riskLevel === 'Alto'
-            ? 0.46
-            : cell.riskLevel === 'Medio'
-              ? 0.36
-              : cell.riskLevel === 'Moderado'
-                ? 0.25
-                : 0.16;
-
-      const poly = new google.maps.Polygon({
-        paths: cell.path,
-        strokeColor: isSelected ? '#0F172A' : palette.stroke,
-        strokeOpacity: isSelected ? 0.95 : 0.32,
-        strokeWeight: isSelected ? 2.2 : 0.8,
-        fillColor: palette.fill,
-        fillOpacity: isSelected ? Math.min(0.75, baseOpacity + 0.16) : baseOpacity,
-        clickable: true,
-        zIndex: isSelected ? 28 : 14,
-        map,
-      });
-
-      poly.addListener('click', () => {
-        onSelectHexRef.current(cell);
-      });
-
-      return poly;
-    });
-
-    hexPolysRef.current = created;
-
-    return () => {
-      hexPolysRef.current.forEach((p) => p.setMap(null));
-      hexPolysRef.current = [];
-    };
-  }, [map, layers.riskHeatmap, riskCells, selectedHexId]);
-
-  return null;
-}
-
 function getMarkerAppearance(record: WildfireRecord, isSelected: boolean) {
   let color = '#D97706';
-  let size = 10;
+  let radius = 4.5;
   if (record.hectareasTotal >= 100) {
     color = '#991B1B';
-    size = 18;
+    radius = 9;
   } else if (record.hectareasTotal >= 40) {
     color = '#DC2626';
-    size = 15;
+    radius = 7.5;
   } else if (record.hectareasTotal >= 15) {
     color = '#EA580C';
-    size = 12;
+    radius = 6;
   } else {
     color = '#D97706';
-    size = 9;
+    radius = 4.5;
   }
 
   if (isSelected) {
-    size += 5;
+    radius += 2.5;
   }
-  return { color, size };
+  return { color, radius };
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toLatLngTuple(pt: { lat: number; lng: number }): [number, number] {
+  return [pt.lat, pt.lng];
 }
 
 export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
@@ -295,15 +110,32 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
   isExportingPng,
   isExportingPdf,
 }) => {
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const baseLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const boundaryGroupRef = useRef<L.LayerGroup | null>(null);
+  const hexGroupRef = useRef<L.LayerGroup | null>(null);
+  const landmarksGroupRef = useRef<L.LayerGroup | null>(null);
+  const firesGroupRef = useRef<L.LayerGroup | null>(null);
+
   const [selectedHex, setSelectedHex] = useState<RiskHexCell | null>(null);
   const [fitToken, setFitToken] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [activeBaseId, setActiveBaseId] = useState<MapBaseType>(mapBaseType);
+  const [useOsmMirror, setUseOsmMirror] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
 
-  const yearsList = useMemo(() => {
-    const arr: number[] = [];
-    for (let y = yearBounds[0]; y <= yearBounds[1]; y++) arr.push(y);
-    return arr;
-  }, [yearBounds]);
+  // Reset active basemap & clear fallback state whenever the user chooses a new basemap
+  useEffect(() => {
+    setActiveBaseId(mapBaseType);
+    setUseOsmMirror(false);
+    setFallbackNotice(null);
+  }, [mapBaseType]);
+
+  const onSelectIncidentRef = useRef(onSelectIncident);
+  useEffect(() => {
+    onSelectIncidentRef.current = onSelectIncident;
+  }, [onSelectIncident]);
 
   // Clear selected hex if it's no longer in the filtered grid
   useEffect(() => {
@@ -325,6 +157,401 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
     return () => window.clearInterval(interval);
   }, [isPlaying, selectedYear, yearBounds, onSelectYear]);
 
+  // Initialize Leaflet Map instance once
+  useEffect(() => {
+    const container = mapContainerRef.current;
+    if (!container || mapRef.current) return;
+
+    const map = L.map(container, {
+      center: [PARK_CENTER.lat, PARK_CENTER.lng],
+      zoom: 11.5,
+      minZoom: 9,
+      maxZoom: 18,
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+      zoomControl: false,
+      attributionControl: false,
+      preferCanvas: false,
+    });
+
+    // Dedicated cartographic panes for deterministic layer stacking
+    const bufferPane = map.createPane('bufferPane');
+    bufferPane.style.zIndex = '410';
+    bufferPane.style.pointerEvents = 'none';
+
+    const kdePane = map.createPane('kdePane');
+    kdePane.style.zIndex = '420';
+
+    const parkPane = map.createPane('parkPane');
+    parkPane.style.zIndex = '430';
+    parkPane.style.pointerEvents = 'none';
+
+    const landmarksPane = map.createPane('landmarksPane');
+    landmarksPane.style.zIndex = '440';
+    landmarksPane.style.pointerEvents = 'none';
+
+    const firePointsPane = map.createPane('firePointsPane');
+    firePointsPane.style.zIndex = '450';
+
+    // Native Zoom Control (Top-Left) & Open Attribution Control (Bottom-Right)
+    L.control.zoom({ position: 'topleft' }).addTo(map);
+    L.control
+      .attribution({
+        position: 'bottomright',
+        prefix:
+          '<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>',
+      })
+      .addTo(map);
+
+    baseLayerGroupRef.current = L.layerGroup().addTo(map);
+    boundaryGroupRef.current = L.layerGroup().addTo(map);
+    hexGroupRef.current = L.layerGroup().addTo(map);
+    landmarksGroupRef.current = L.layerGroup().addTo(map);
+    firesGroupRef.current = L.layerGroup().addTo(map);
+
+    map.on('click', () => {
+      setSelectedHex(null);
+      onSelectIncidentRef.current(null);
+    });
+
+    // Initial crisp fit around PNCP + 3 km buffer
+    map.fitBounds(
+      [
+        [BUFFER_BOUNDS.south, BUFFER_BOUNDS.west],
+        [BUFFER_BOUNDS.north, BUFFER_BOUNDS.east],
+      ],
+      {
+        paddingTopLeft: [44, 48],
+        paddingBottomRight: [44, 92],
+        animate: false,
+      }
+    );
+
+    mapRef.current = map;
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      map.remove();
+      mapRef.current = null;
+      baseLayerGroupRef.current = null;
+      boundaryGroupRef.current = null;
+      hexGroupRef.current = null;
+      landmarksGroupRef.current = null;
+      firesGroupRef.current = null;
+    };
+  }, []);
+
+  // Sync open-source basemap tile layers, pure white 'none' mode, and automatic failover on tile errors
+  useEffect(() => {
+    const baseGroup = baseLayerGroupRef.current;
+    const container = mapContainerRef.current;
+    if (!baseGroup) return;
+
+    baseGroup.clearLayers();
+    const spec = OPEN_BASEMAPS[activeBaseId] ?? OPEN_BASEMAPS.terrain;
+
+    if (container) {
+      container.style.backgroundColor = spec.isBlankWhite
+        ? '#FFFFFF'
+        : spec.isDark
+          ? '#0F172A'
+          : '#EEF2F0';
+    }
+
+    if (spec.layers.length === 0) {
+      return;
+    }
+
+    const effectiveLayers =
+      activeBaseId === 'roadmap' && useOsmMirror ? [OSM_LIVE_MIRROR_LAYER] : spec.layers;
+    const attributionText =
+      activeBaseId === 'roadmap' && useOsmMirror
+        ? '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors · Estilo HOT (OSM France)'
+        : spec.attributionHtml;
+
+    let cancelled = false;
+    let errorCount = 0;
+    let loadCount = 0;
+    let failoverTriggered = false;
+
+    const triggerAutomaticFailover = () => {
+      if (cancelled || failoverTriggered) return;
+      failoverTriggered = true;
+
+      if (activeBaseId === 'roadmap' && !useOsmMirror) {
+        setUseOsmMirror(true);
+        setFallbackNotice(
+          'OpenStreetMap Standard no respondió; se activó automáticamente el espejo abierto OSM France (HOT).'
+        );
+        return;
+      }
+
+      const nextId = spec.fallbackId;
+      if (nextId && nextId !== activeBaseId) {
+        const nextSpec = OPEN_BASEMAPS[nextId];
+        setUseOsmMirror(false);
+        setActiveBaseId(nextId);
+        setFallbackNotice(
+          `El proveedor «${spec.label}» no respondió; se activó automáticamente el respaldo «${nextSpec.label}».`
+        );
+      } else {
+        setActiveBaseId('none');
+        setFallbackNotice(
+          'Los servidores de teselas externos no respondieron; se activó el modo «Sin mapa base» para continuar sin interrupciones.'
+        );
+      }
+    };
+
+    effectiveLayers.forEach((layerSpec, idx) => {
+      const tileLayer = L.tileLayer(layerSpec.url, {
+        subdomains: layerSpec.subdomains ?? 'abc',
+        maxZoom: layerSpec.maxZoom,
+        maxNativeZoom: layerSpec.maxNativeZoom,
+        opacity: layerSpec.opacity ?? 1,
+        crossOrigin: true,
+        attribution: idx === 0 ? attributionText : '',
+      });
+
+      if (idx === 0) {
+        tileLayer.on('tileload', () => {
+          loadCount += 1;
+        });
+        tileLayer.on('tileerror', () => {
+          errorCount += 1;
+          if (errorCount >= 4 && loadCount === 0) {
+            triggerAutomaticFailover();
+          } else if (errorCount >= 8 && errorCount > loadCount * 2) {
+            triggerAutomaticFailover();
+          }
+        });
+      }
+
+      tileLayer.addTo(baseGroup);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBaseId, useOsmMirror]);
+
+  // Fit bounds when user clicks "Encuadrar 3 km"
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fitToken === 0) return;
+    map.fitBounds(
+      [
+        [BUFFER_BOUNDS.south, BUFFER_BOUNDS.west],
+        [BUFFER_BOUNDS.north, BUFFER_BOUNDS.east],
+      ],
+      {
+        paddingTopLeft: [44, 48],
+        paddingBottomRight: [44, 92],
+        animate: true,
+        duration: 0.45,
+      }
+    );
+  }, [fitToken]);
+
+  // Fly to requested target location (e.g. from Critical Zones or Table view)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !targetCamera) return;
+    map.flyTo([targetCamera.lat, targetCamera.lng], targetCamera.zoom, {
+      duration: 0.55,
+    });
+  }, [targetCamera?.token]);
+
+  // Park Polygon & 3 km Geodesic Buffer Ring
+  useEffect(() => {
+    const boundaryGroup = boundaryGroupRef.current;
+    if (!boundaryGroup) return;
+
+    boundaryGroup.clearLayers();
+
+    const baseSpec = OPEN_BASEMAPS[activeBaseId] ?? OPEN_BASEMAPS.terrain;
+    const isDarkBase = baseSpec.isDark;
+    const isParkMuted = activeZone === 'buffer_3km';
+    const isBufferMuted = activeZone === 'parque';
+
+    if (layers.buffer3km) {
+      // Annular 3 km ring around the Park polygon (outer ring + park hole)
+      const ringLatLngs = BUFFER_3KM_RING_PATHS.map((ring) => ring.map(toLatLngTuple));
+      L.polygon(ringLatLngs, {
+        pane: 'bufferPane',
+        stroke: false,
+        fillColor: '#D97706',
+        fillOpacity: isBufferMuted ? 0 : isDarkBase ? 0.17 : 0.11,
+        interactive: false,
+      }).addTo(boundaryGroup);
+
+      // Dashed cartographic outer 3 km perimeter
+      L.polyline(BUFFER_3KM_OUTER_PATH.map(toLatLngTuple), {
+        pane: 'bufferPane',
+        color: isDarkBase ? '#FBBF24' : '#B45309',
+        weight: isBufferMuted ? 1.8 : 2.5,
+        opacity: isBufferMuted ? 0.35 : 0.92,
+        dashArray: '8 6',
+        interactive: false,
+      }).addTo(boundaryGroup);
+    }
+
+    if (layers.parkPolygon) {
+      L.polygon(PARK_POLYGON_PATH.map(toLatLngTuple), {
+        pane: 'parkPane',
+        color: isDarkBase ? '#2DD4BF' : '#0F766E',
+        weight: isParkMuted ? 2.0 : 2.8,
+        opacity: isParkMuted ? 0.5 : 0.96,
+        fillColor: '#0F766E',
+        fillOpacity: isParkMuted ? 0 : isDarkBase ? 0.16 : 0.11,
+        interactive: false,
+      }).addTo(boundaryGroup);
+    }
+  }, [layers.parkPolygon, layers.buffer3km, activeBaseId, activeZone]);
+
+  // Hexagonal KDE Risk Density Layer
+  useEffect(() => {
+    const hexGroup = hexGroupRef.current;
+    if (!hexGroup) return;
+
+    hexGroup.clearLayers();
+
+    if (!layers.riskHeatmap || riskCells.length === 0) return;
+
+    riskCells.forEach((cell) => {
+      const palette = RISK_COLORS[cell.riskLevel];
+      const isSelected = cell.id === selectedHex?.id;
+      const baseOpacity =
+        cell.riskLevel === 'Muy Alto'
+          ? 0.56
+          : cell.riskLevel === 'Alto'
+            ? 0.46
+            : cell.riskLevel === 'Medio'
+              ? 0.36
+              : cell.riskLevel === 'Moderado'
+                ? 0.25
+                : 0.16;
+
+      const poly = L.polygon(cell.path.map(toLatLngTuple), {
+        pane: 'kdePane',
+        color: isSelected ? '#0F172A' : palette.stroke,
+        opacity: isSelected ? 0.95 : 0.35,
+        weight: isSelected ? 2.2 : 0.85,
+        fillColor: palette.fill,
+        fillOpacity: isSelected ? Math.min(0.75, baseOpacity + 0.16) : baseOpacity,
+        interactive: true,
+      });
+
+      poly.on('click', (evt) => {
+        L.DomEvent.stopPropagation(evt);
+        setSelectedHex(cell);
+        onSelectIncidentRef.current(null);
+      });
+
+      poly.addTo(hexGroup);
+    });
+  }, [layers.riskHeatmap, riskCells, selectedHex?.id]);
+
+  // Reference Landmarks (Summit & Key Parajes)
+  useEffect(() => {
+    const lmGroup = landmarksGroupRef.current;
+    if (!lmGroup) return;
+
+    lmGroup.clearLayers();
+    if (!layers.landmarks) return;
+
+    COFRE_LANDMARKS.forEach((lm) => {
+      const iconDotColor = lm.category === 'cumbre' ? '#5EEAD4' : '#FCD34D';
+      const safeName = escapeHtml(lm.name);
+      const safeElev = `${lm.elevationMsnm} m`;
+
+      const html = `<div style="display:inline-flex;align-items:center;gap:5px;background:rgba(15,23,42,0.84);color:#FFFFFF;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:500;white-space:nowrap;border:1px solid rgba(255,255,255,0.16);box-shadow:0 1px 3px rgba(15,23,42,0.28);transform:translate(-50%,-50%);pointer-events:none;">
+        <span style="width:6px;height:6px;border-radius:9999px;background:${iconDotColor};flex-shrink:0;"></span>
+        <span>${safeName}</span>
+        <span style="font-family:var(--font-mono);font-size:10px;color:#CBD5E1;font-variant-numeric:tabular-nums;">${safeElev}</span>
+      </div>`;
+
+      const icon = L.divIcon({
+        html,
+        className: 'pncp-landmark-divicon',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      L.marker([lm.lat, lm.lng], {
+        pane: 'landmarksPane',
+        icon,
+        interactive: false,
+      }).addTo(lmGroup);
+    });
+  }, [layers.landmarks]);
+
+  // Wildfire Incidence Circle Markers
+  useEffect(() => {
+    const firesGroup = firesGroupRef.current;
+    if (!firesGroup) return;
+
+    firesGroup.clearLayers();
+    if (!layers.firePoints || incidents.length === 0) return;
+
+    // Draw smaller fires first and larger/selected fires on top for optimal readability
+    const sorted = [...incidents].sort((a, b) => {
+      const aSel = selectedIncident?.id === a.id ? 1 : 0;
+      const bSel = selectedIncident?.id === b.id ? 1 : 0;
+      if (aSel !== bSel) return aSel - bSel;
+      return a.hectareasTotal - b.hectareasTotal;
+    });
+
+    sorted.forEach((inc) => {
+      const isSelected = selectedIncident?.id === inc.id;
+      const { color, radius } = getMarkerAppearance(inc, isSelected);
+
+      if (isSelected) {
+        // Outer dark selection halo around active fire
+        L.circleMarker([inc.lat, inc.lng], {
+          pane: 'firePointsPane',
+          radius: radius + 4.5,
+          color: '#0F172A',
+          weight: 2.5,
+          opacity: 0.9,
+          fillColor: '#0F172A',
+          fillOpacity: 0.14,
+          interactive: false,
+        }).addTo(firesGroup);
+      }
+
+      const marker = L.circleMarker([inc.lat, inc.lng], {
+        pane: 'firePointsPane',
+        radius,
+        color: '#FFFFFF',
+        weight: isSelected ? 2.2 : inc.destacado ? 1.8 : 1.2,
+        opacity: 0.96,
+        fillColor: color,
+        fillOpacity: isSelected ? 1 : 0.9,
+        interactive: true,
+      });
+
+      const tooltipText = `${inc.paraje} (${inc.anio}) · ${inc.hectareasTotal.toLocaleString('es-MX')} ha`;
+      marker.bindTooltip(escapeHtml(tooltipText), {
+        direction: 'top',
+        offset: [0, -radius - 2],
+        className: 'pncp-fire-tooltip',
+      });
+
+      marker.on('click', (evt) => {
+        L.DomEvent.stopPropagation(evt);
+        setSelectedHex(null);
+        onSelectIncidentRef.current(inc);
+      });
+
+      marker.addTo(firesGroup);
+    });
+  }, [layers.firePoints, incidents, selectedIncident?.id]);
+
   const handleTogglePlay = () => {
     if (isPlaying) {
       setIsPlaying(false);
@@ -336,171 +563,36 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
     }
   };
 
-  const handleSelectHex = (cell: RiskHexCell | null) => {
-    setSelectedHex(cell);
-    if (cell) onSelectIncident(null);
-  };
-
-  const handleSelectIncident = (inc: WildfireRecord | null) => {
-    onSelectIncident(inc);
-    if (inc) setSelectedHex(null);
-  };
-
   return (
-    <div className="relative flex-1 h-full min-h-[480px] bg-slate-100 overflow-hidden">
-      <GoogleMap
-        defaultCenter={PARK_CENTER}
-        defaultZoom={11.6}
-        mapId="DEMO_MAP_ID"
-        mapTypeId={mapBaseType}
-        gestureHandling="greedy"
-        streetViewControl={false}
-        mapTypeControl={false}
-        fullscreenControl={false}
-        zoomControl={true}
-        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+    <div className="relative isolate z-0 flex-1 h-full min-h-[480px] bg-slate-100 overflow-hidden">
+      {/* Leaflet Interactive Map Canvas */}
+      <div
+        ref={mapContainerRef}
         className="w-full h-full"
-        onClick={() => {
-          setSelectedHex(null);
-          onSelectIncident(null);
-        }}
-      >
-        <GeospatialVectorOverlays
-          layers={layers}
-          activeZone={activeZone}
-          riskCells={riskCells}
-          selectedHexId={selectedHex?.id ?? null}
-          onSelectHex={handleSelectHex}
-          mapBaseType={mapBaseType}
-          targetCamera={targetCamera}
-          fitToken={fitToken}
-        />
+        aria-label="Mapa interactivo de incidencia de incendios en el Parque Nacional Cofre de Perote y su buffer de 3 km"
+      />
 
-        {/* Reference Landmarks (Summit & Key Parajes) */}
-        {layers.landmarks &&
-          COFRE_LANDMARKS.map((lm) => (
-            <AdvancedMarker
-              key={lm.id}
-              position={{ lat: lm.lat, lng: lm.lng }}
-              zIndex={35}
-            >
-              <div className="pointer-events-none flex items-center gap-1.5 bg-slate-900/85 text-white px-2 py-0.5 rounded text-[11px] font-medium shadow-sm whitespace-nowrap backdrop-blur-xs border border-white/15">
-                {lm.category === 'cumbre' ? (
-                  <Mountain className="w-3 h-3 text-teal-300 shrink-0" />
-                ) : (
-                  <Compass className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-                )}
-                <span>{lm.name}</span>
-                <span className="font-mono text-[10px] text-slate-300 tabular-nums">
-                  {lm.elevationMsnm} m
-                </span>
-              </div>
-            </AdvancedMarker>
-          ))}
-
-        {/* Wildfire Incidence Advanced Markers */}
-        {layers.firePoints &&
-          incidents.map((inc) => {
-            const isSelected = selectedIncident?.id === inc.id;
-            const { color, size } = getMarkerAppearance(inc, isSelected);
-            return (
-              <AdvancedMarker
-                key={inc.id}
-                position={{ lat: inc.lat, lng: inc.lng }}
-                zIndex={isSelected ? 60 : inc.destacado ? 45 : 30}
-                onClick={() => {
-                  handleSelectIncident(inc);
-                }}
-              >
-                <div
-                  title={`${inc.paraje} (${inc.anio}) · ${inc.hectareasTotal} ha`}
-                  style={{
-                    width: `${size}px`,
-                    height: `${size}px`,
-                    backgroundColor: color,
-                  }}
-                  className={`rounded-full cursor-pointer transition-transform duration-150 hover:scale-125 ${
-                    isSelected
-                      ? 'ring-3 ring-slate-900 border-2 border-white shadow-lg scale-110'
-                      : inc.destacado
-                        ? 'border-2 border-white shadow-md'
-                        : 'border border-white/90 shadow-xs opacity-90'
-                  }`}
-                />
-              </AdvancedMarker>
-            );
-          })}
-
-        {/* Selected Wildfire InfoWindow */}
-        {selectedIncident && (
-          <InfoWindow
-            position={{ lat: selectedIncident.lat, lng: selectedIncident.lng }}
-            onCloseClick={() => onSelectIncident(null)}
-            maxWidth={320}
+      {/* Non-blocking Automatic Basemap Failover Notice */}
+      {fallbackNotice && (
+        <div
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-[1000] max-w-md bg-amber-50/95 border border-amber-200 text-amber-950 rounded-lg shadow-sm px-3 py-2 text-xs flex items-center gap-2"
+          role="status"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <span className="leading-snug">{fallbackNotice}</span>
+          <button
+            type="button"
+            onClick={() => setFallbackNotice(null)}
+            className="p-0.5 text-amber-700 hover:text-amber-950 rounded cursor-pointer shrink-0"
+            aria-label="Ocultar aviso de mapa base"
           >
-            <div className="p-1 text-slate-900 font-sans min-w-[240px]">
-              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
-                <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
-                  {selectedIncident.clave}
-                </span>
-                <span className="text-[11px] font-medium text-slate-500">
-                  {selectedIncident.fechaInicio}
-                </span>
-              </div>
-              <h4 className="mt-2 text-sm font-bold text-slate-950 leading-snug">
-                {selectedIncident.paraje}
-              </h4>
-              <p className="text-xs text-slate-600 mt-0.5">
-                {selectedIncident.municipio} ·{' '}
-                {selectedIncident.zona === 'parque'
-                  ? 'Interior Parque Nacional'
-                  : `Buffer 3 km (+${selectedIncident.distanciaPoligonalKm} km)`}
-              </p>
-
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 mt-3 pt-2.5 border-t border-slate-100 text-xs">
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Superficie afectada</span>
-                  <span className="font-mono font-semibold text-red-700 tabular-nums">
-                    {selectedIncident.hectareasTotal.toLocaleString('es-MX')} ha
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Tipo / Duración</span>
-                  <span className="font-medium text-slate-800">
-                    {selectedIncident.tipoIncendio} · {selectedIncident.duracionHoras} h
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Causa probable</span>
-                  <span className="font-medium text-slate-800">{selectedIncident.causa}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Elevación / Personal</span>
-                  <span className="font-mono text-slate-800 tabular-nums">
-                    {selectedIncident.elevacionMsnm} m · {selectedIncident.brigadistas} brig.
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-2.5 pt-2 border-t border-slate-100 text-[11px] text-slate-600 grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums">
-                <span>Herbáceo: {selectedIncident.hectareasHerbaceo} ha</span>
-                <span>Arbustivo: {selectedIncident.hectareasArbustivo} ha</span>
-                <span>Renuevo: {selectedIncident.hectareasRenuevo} ha</span>
-                <span>Arbolado: {selectedIncident.hectareasArboladoAdulto} ha</span>
-              </div>
-
-              {selectedIncident.notas && (
-                <p className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed">
-                  {selectedIncident.notas}
-                </p>
-              )}
-            </div>
-          </InfoWindow>
-        )}
-      </GoogleMap>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Top-Right Compact Map Action Controls */}
-      <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-2 z-20">
+      <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-2 z-[1000]">
         <button
           type="button"
           onClick={onExportMapPng}
@@ -542,9 +634,82 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
         </button>
       </div>
 
-      {/* Selected Risk Hex Cell Inspector Panel (Top-Left floating when user clicks a KDE hexagon) */}
-      {selectedHex && (
-        <div className="absolute top-3 left-3 w-72 bg-white/96 backdrop-blur-xs border border-slate-200 rounded-lg shadow-md p-4 z-20">
+      {/* Selected Wildfire Detail Card (Floating beside Zoom Controls) */}
+      {selectedIncident && (
+        <div className="absolute top-3 left-14 w-80 max-w-[calc(100vw-4.5rem)] bg-white/96 backdrop-blur-xs border border-slate-200 rounded-lg shadow-md p-4 z-[1000]">
+          <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                  {selectedIncident.clave}
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 font-mono tabular-nums">
+                  {selectedIncident.fechaInicio}
+                </span>
+              </div>
+              <h4 className="mt-1 text-sm font-bold text-slate-950 leading-snug">
+                {selectedIncident.paraje}
+              </h4>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {selectedIncident.municipio} ·{' '}
+                {selectedIncident.zona === 'parque'
+                  ? 'Interior Parque Nacional'
+                  : `Buffer 3 km (+${selectedIncident.distanciaPoligonalKm} km)`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectIncident(null)}
+              className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer shrink-0"
+              aria-label="Cerrar ficha de incendio"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 text-xs">
+            <div>
+              <span className="text-slate-500 block text-[11px]">Superficie afectada</span>
+              <span className="font-mono font-semibold text-red-700 tabular-nums">
+                {selectedIncident.hectareasTotal.toLocaleString('es-MX')} ha
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[11px]">Tipo / Duración</span>
+              <span className="font-medium text-slate-800">
+                {selectedIncident.tipoIncendio} · {selectedIncident.duracionHoras} h
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[11px]">Causa probable</span>
+              <span className="font-medium text-slate-800">{selectedIncident.causa}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[11px]">Elevación / Personal</span>
+              <span className="font-mono text-slate-800 tabular-nums">
+                {selectedIncident.elevacionMsnm} m · {selectedIncident.brigadistas} brig.
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-2.5 pt-2 border-t border-slate-100 text-[11px] text-slate-600 grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono tabular-nums">
+            <span>Herbáceo: {selectedIncident.hectareasHerbaceo} ha</span>
+            <span>Arbustivo: {selectedIncident.hectareasArbustivo} ha</span>
+            <span>Renuevo: {selectedIncident.hectareasRenuevo} ha</span>
+            <span>Arbolado: {selectedIncident.hectareasArboladoAdulto} ha</span>
+          </div>
+
+          {selectedIncident.notas && (
+            <p className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed">
+              {selectedIncident.notas}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Selected Risk Hex Cell Inspector Panel (Floating beside Zoom Controls) */}
+      {selectedHex && !selectedIncident && (
+        <div className="absolute top-3 left-14 w-72 max-w-[calc(100vw-4.5rem)] bg-white/96 backdrop-blur-xs border border-slate-200 rounded-lg shadow-md p-4 z-[1000]">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-[11px] font-medium text-slate-500">
@@ -566,7 +731,8 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
           </div>
 
           <p className="text-xs text-slate-600 mt-1.5">
-            Referencia cercana: <span className="font-medium text-slate-800">{selectedHex.nearestParaje}</span>
+            Referencia cercana:{' '}
+            <span className="font-medium text-slate-800">{selectedHex.nearestParaje}</span>
           </p>
 
           <div className="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-100">
@@ -595,7 +761,7 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
       )}
 
       {/* Cartographic Legend (Bottom-Left) */}
-      <div className="absolute bottom-4 left-3 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-lg shadow-sm p-3 z-20 max-w-[235px]">
+      <div className="absolute bottom-4 left-3 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-lg shadow-sm p-3 z-[1000] max-w-[235px]">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 mb-2">
           <Layers className="w-3.5 h-3.5 text-slate-500" />
           <span>Simbología Cartográfica</span>
@@ -651,8 +817,8 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
         )}
       </div>
 
-      {/* Annual Playback Scrubber Bar (Bottom-Right / Center) */}
-      <div className="absolute bottom-4 right-3 left-[256px] hidden sm:flex items-center justify-end pointer-events-none z-20">
+      {/* Annual Playback Scrubber Bar (Bottom-Right above Attribution) */}
+      <div className="absolute bottom-7 right-3 left-[256px] hidden sm:flex items-center justify-end pointer-events-none z-[1000]">
         <div className="pointer-events-auto flex items-center gap-2.5 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-lg shadow-sm px-3 py-2 max-w-full">
           <button
             type="button"
@@ -703,7 +869,7 @@ export const WildfireMapView: React.FC<WildfireMapViewProps> = ({
       </div>
 
       {/* Discreet Map Author Credit */}
-      <div className="pointer-events-none select-none absolute bottom-0.5 left-1/2 -translate-x-1/2 z-10 px-2 py-0.5 rounded bg-white/75 backdrop-blur-[2px] text-[10px] leading-tight text-slate-500 tracking-tight whitespace-nowrap">
+      <div className="pointer-events-none select-none absolute bottom-0.5 left-1/2 -translate-x-1/2 z-[1000] px-2 py-0.5 rounded bg-white/80 backdrop-blur-[2px] text-[10px] leading-tight text-slate-500 tracking-tight whitespace-nowrap">
         R Gamez-Pastrana · Universidad Veracruzana
       </div>
     </div>

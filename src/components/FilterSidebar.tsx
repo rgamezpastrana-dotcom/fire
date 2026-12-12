@@ -5,6 +5,7 @@ import {
   Map as MapIcon,
   RotateCcw,
 } from 'lucide-react';
+import { INTERACTIVE_BASEMAP_ORDER, OPEN_BASEMAPS } from '../data/basemaps';
 import {
   BUFFER_RING_AREA_HA,
   PARK_AREA_HA,
@@ -373,33 +374,30 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
       <div className="p-4">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 mb-2">
           <MapIcon className="w-3.5 h-3.5 text-slate-500" />
-          <span>Mapa Base</span>
+          <span>Mapa Base (Acceso abierto)</span>
         </div>
-        <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
-          {(
-            [
-              { id: 'terrain', label: 'Terreno' },
-              { id: 'satellite', label: 'Satélite' },
-              { id: 'hybrid', label: 'Híbrido' },
-              { id: 'roadmap', label: 'Mapa' },
-            ] as const
-          ).map((base) => (
-            <button
-              key={base.id}
-              type="button"
-              onClick={() => onChangeMapBaseType(base.id)}
-              className={`px-1.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                mapBaseType === base.id
-                  ? 'bg-white text-slate-950 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {base.label}
-            </button>
-          ))}
+        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+          {INTERACTIVE_BASEMAP_ORDER.map((id) => {
+            const base = OPEN_BASEMAPS[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onChangeMapBaseType(id)}
+                title={base.shortDesc}
+                className={`px-1.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  mapBaseType === id
+                    ? 'bg-white text-slate-950 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {base.shortLabel}
+              </button>
+            );
+          })}
         </div>
         <p className="mt-2 text-[11px] text-slate-500 leading-snug">
-          Se aplica al visor y como mapa base predeterminado al exportar PNG (300 DPI) y PDF.
+          {(OPEN_BASEMAPS[mapBaseType] ?? OPEN_BASEMAPS.terrain).shortDesc}. Se aplica también como base predeterminada en PNG y PDF.
         </p>
       </div>
     </aside>
