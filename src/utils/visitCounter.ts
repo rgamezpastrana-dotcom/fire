@@ -39,6 +39,7 @@ export function recordAndFetchVisitCount(): Promise<number> {
           return Number.isFinite(val) && val >= 0 ? val : 0;
         }
       } catch (error) {
+        inFlightVisitPromise = null;
         handleFirestoreError(error, OperationType.GET, VISIT_DOC_PATH);
       }
     }

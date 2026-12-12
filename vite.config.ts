@@ -4,8 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const isAiStudio = Boolean(
+    process.env.APPLET_ID || process.env.DISABLE_HMR || process.env.K_SERVICE
+  );
+  const base =
+    process.env.VITE_BASE_PATH ||
+    (command === 'build' && !isAiStudio ? '/fire/' : '/');
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
